@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling", "packaging", "ziglang==0.17.1"]
+build-backend = "hatchling.build"
+
+[project]
+name = "a-settlement"
+dynamic = ["version"]
+description = "Settlement of soft soil under fills: NEN-Bjerrum isotachs, consolidation, vertical drains and submerging"
+readme = "README.md"
+authors = [{ name = "Claude Opus 5.6" }, { name = "Tom Laumen - ARI.engineer" }]
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "tests/dsettlement_data/LICENSE"]
+requires-python = ">=3.10"
+keywords = ["geotechnical engineering", "settlement", "consolidation", "soft soil", "NEN-Bjerrum", "isotachs", "vertical drains", "zetting"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Natural Language :: Dutch",
+    "Natural Language :: English",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = ["numpy", "pydantic>=2.7"]
+
+[project.urls]
+Repository = "https://github.com/tlaumen/a-settlement"
+Issues = "https://github.com/tlaumen/a-settlement/issues"
+Changelog = "https://github.com/tlaumen/a-settlement/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+geolib = ["d-geolib"]
+plot = ["matplotlib"]
+test = ["pytest", "scipy", "ziglang", "d-geolib", "matplotlib"]
+
+[tool.pytest.ini_options]
+pythonpath = [".", "tests"]
+testpaths = ["tests"]
+
+[tool.hatch.version]
+path = "asettlement/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["asettlement"]
+exclude = ["*.so", "*.dylib", "*.dll"]  # alleen de versgebouwde bibliotheek gaat mee
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "build.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["/asettlement/*.py", "/src", "/tests", "/build.py", "/dsettlement.py", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE"]

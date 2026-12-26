@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "a-settlement-voice"
+version = "0.0.1"
+description = "PoC: een zettingsmodel opbouwen en doorrekenen met spraak"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.10"
+dependencies = ["a-settlement", "httpx"]
+
+[project.scripts]
+voice-agent = "voice_agent.server:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.uv.sources]
+a-settlement = { path = "../.." }  # de rekenkern uit deze repository
+
+[tool.hatch.build.targets.wheel]
+packages = ["voice_agent"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

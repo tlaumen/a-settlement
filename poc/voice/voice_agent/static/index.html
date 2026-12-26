@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later. Copyright (C) 2026 Tom Laumen - ARI.engineer -->
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>A-Settlement met spraak</title>
+<style>
+:root { color-scheme: light dark;
+  --page: light-dark(#f4f4f1, #111); --surface: light-dark(#fff, #191919); --ink: light-dark(#191919, #efefef);
+  --muted: light-dark(#666, #9c9c9c); --line: light-dark(#dededa, #333); --mark: light-dark(#fff0b8, #4a3d10);
+  --s1: light-dark(#257de0, #338ced); --s2: light-dark(#f47230, #e76624); --s3: light-dark(#00b894, #00a888);
+  --bad: light-dark(#b3261e, #ff8a80);
+  --clay: light-dark(#cfe0c4, #3c4f33); --peat: light-dark(#d9c3ad, #5a4330); --sand: light-dark(#f3e3ae, #665a2a); --other: light-dark(#dcdcdc, #444); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; }
+h1 { font-size: 17px; margin: 0 auto 0 0; }
+h2 { font-size: 15px; margin: 0 0 8px; }
+main { display: grid; grid-template-columns: minmax(290px, 380px) minmax(0, 1fr); gap: 12px; padding: 0 16px 16px; align-items: start; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px; min-width: 0; }
+.stack { display: grid; gap: 12px; min-width: 0; }
+button { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; min-height: 38px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.primary { background: light-dark(#1b5fae, #2b6cb8); border-color: transparent; color: #fff; }
+#talk { width: 100%; min-height: 64px; font-weight: 600; touch-action: none; user-select: none; -webkit-user-select: none; }
+#talk.on { background: light-dark(#b3261e, #a3342c); }
+#log { height: 340px; overflow-y: auto; margin-bottom: 12px; }
+#log p { margin: 0 0 10px; overflow-wrap: anywhere; }
+#log .user { padding: 7px 10px; background: var(--page); border-radius: 6px; }
+#log .tool, .small { font-size: 13px; color: var(--muted); }
+.bad { color: var(--bad); }
+form { display: flex; gap: 8px; margin-top: 10px; }
+input[type=text] { font: inherit; color: inherit; background: var(--page); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; flex: 1; min-width: 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; color: var(--muted); }
+.new { background: var(--mark); }
+#model { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; }
+#model > div { min-width: 0; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 12px 0 0; }
+dt { color: var(--muted); } dd { margin: 0; }
+#check { border-width: 2px; }
+#check ul { margin: 4px 0 10px; padding-left: 20px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; font-size: 13px; margin: 0 0 6px; }
+.legend svg { vertical-align: middle; margin-right: 6px; }
+.legend button { margin-left: auto; min-height: 32px; padding: 3px 10px; }
+svg text { fill: var(--muted); font: 12px system-ui, sans-serif; }
+svg .strong { fill: var(--ink); }
+.plot { position: relative; }
+#tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font-size: 13px; white-space: nowrap; z-index: 2; }
+[hidden] { display: none !important; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } #model { grid-template-columns: minmax(0, 1fr); } #log { height: 220px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>A-Settlement met spraak <span class="small">proefversie</span></h1>
+  <label class="small"><input type="checkbox" id="voice" checked> Antwoorden voorlezen</label>
+  <button id="example">Voorbeeld laden</button>
+  <button id="undo">Stap terug</button>
+  <button id="download">Model opslaan</button>
+  <button id="reset">Leeg model</button>
+</header>
+<main>
+  <section>
+    <h2>Gesprek</h2>
+    <div id="log" aria-live="polite"></div>
+    <button id="talk" class="primary">Houd ingedrukt en praat (spatiebalk)</button>
+    <form id="typed"><input type="text" id="text" placeholder="Of typ je zin" aria-label="Typ je zin" autocomplete="off"><button>Stuur</button></form>
+  </section>
+  <div class="stack">
+    <section id="check"></section>
+    <section id="results" hidden>
+      <h2>Zetting in de tijd (m)</h2>
+      <div class="legend" id="legend"></div>
+      <div class="plot" id="plot1"></div>
+      <h2 style="margin-top:14px">Bovenkant van de ophoging (m NAP)</h2>
+      <div class="plot" id="plot2"></div>
+      <div id="tip" hidden></div>
+      <div class="scroll" id="numbers"></div>
+    </section>
+    <section><h2>Model</h2><div id="model"><div id="profile"></div><div id="inputs"></div></div></section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const svg = (tag, attrs = {}, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+const nl = (x, d = 2) => x.toLocaleString("nl-NL", { minimumFractionDigits: d, maximumFractionDigits: d });
+const plain = x => x === 0 ? "0" : Math.abs(x) < 1e-3 ? x.toExponential(2).replace(/\.?0+e/, "e").replace(".", ",") : x.toLocaleString("nl-NL", { maximumFractionDigits: 4 });
+const when = t => t < 730 ? "dag " + Math.round(t) : (t / 365.25).toLocaleString("nl-NL", { maximumFractionDigits: 1 }) + " jaar";
+let state = null, old = null, log = true, busy = false, player = null;
+
+// ---------------------------------------------------------------- Server
+async function post(path, body = {}) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (r.headers.get("Content-Type").startsWith("audio/")) return r.blob();
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+function say(text, cls = "") { const p = el("p", { className: cls, textContent: text }); $("log").append(p); $("log").scrollTop = 1e9; return p; }
+async function act(path, body, waiting) {
+  if (busy) return;
+  busy = true; $("talk").disabled = true;
+  const note = waiting && say(waiting, "tool");
+  try {
+    const out = await post(path, body);
+    note?.remove();
+    if (out.transcript) say(out.transcript, "user");
+    for (const a of out.actions ?? []) say((a.error ? "Niet gelukt: " + a.error + " — " : "") + a.tool + " " + JSON.stringify(a.arguments), "tool" + (a.error ? " bad" : ""));
+    if (out.reply) say(out.reply);
+    if (out.seconds) say(Object.entries(out.seconds).map(([k, v]) => `${k} ${nl(v, 1)} s`).join(", "), "tool");
+    show(out.state);
+    if (out.reply && $("voice").checked) speak(out.reply);
+  } catch (e) { note?.remove(); say(e.message, "bad"); }
+  busy = false; $("talk").disabled = false;
+}
+async function speak(text) {
+  try { player?.pause(); player = new Audio(URL.createObjectURL(await post("/speak", { text }))); await player.play(); }
+  catch (e) { say("Voorlezen lukt niet: " + e.message, "bad"); }
+}
+
+// ---------------------------------------------------------------- Opnemen: 16 kHz mono wav
+let recorder = null, held = false;
+async function startTalk() {
+  if (busy || held) return;
+  held = true; player?.pause();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!held) { stream.getTracks().forEach(t => t.stop()); return; }
+    const chunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => chunks.push(e.data);
+    recorder.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      try {
+        const audio = await toWav(new Blob(chunks));
+        if (audio) act("/talk", { audio }, "Bezig met verstaan en invullen…"); else say("Dat was te kort. Houd de knop ingedrukt terwijl je praat.", "tool");
+      } catch (e) { say("De opname is niet te lezen: " + e.message, "bad"); }
+    };
+    recorder.start(); $("talk").classList.add("on"); $("talk").textContent = "Ik luister… laat los om te versturen";
+  } catch (e) { held = false; say("De microfoon is niet beschikbaar: " + e.message, "bad"); }
+}
+function stopTalk() {
+  if (!held) return;
+  held = false; $("talk").classList.remove("on"); $("talk").textContent = "Houd ingedrukt en praat (spatiebalk)";
+  if (recorder?.state === "recording") recorder.stop();
+  recorder = null;
+}
+async function toWav(blob) {
+  const ctx = new AudioContext(), src = await ctx.decodeAudioData(await blob.arrayBuffer()); ctx.close();
+  if (src.duration < 0.4) return null;
+  const off = new OfflineAudioContext(1, Math.ceil(src.duration * 16000), 16000), node = off.createBufferSource();
+  node.buffer = src; node.connect(off.destination); node.start();
+  const x = (await off.startRendering()).getChannelData(0), v = new DataView(new ArrayBuffer(44 + 2 * x.length));
+  const txt = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  txt(0, "RIFF"); v.setUint32(4, 36 + 2 * x.length, true); txt(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); txt(36, "data"); v.setUint32(40, 2 * x.length, true);
+  x.forEach((s, i) => v.setInt16(44 + 2 * i, Math.max(-1, Math.min(1, s)) * 32767, true));
+  const bytes = new Uint8Array(v.buffer); let out = "";
+  for (let i = 0; i < bytes.length; i += 32768) out += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(out);
+}
+
+// ---------------------------------------------------------------- Model tonen
+function show(next) {
+  old = state; state = next;
+  $("undo").disabled = !state.can_undo;
+  showCheck(); showInputs(); showProfile(); showResults();
+}
+const list = items => el("ul", {}, ...items.map(t => el("li", { textContent: t })));
+function showCheck() {
+  const box = $("check"), s = state; box.replaceChildren();
+  if (s.error) box.append(el("h2", { textContent: "De berekening lukt niet" }), el("p", { className: "bad", textContent: s.error }));
+  else if (s.missing.length) box.append(el("h2", { textContent: "Nog nodig" }), list(s.missing));
+  else if (s.needs_confirmation) box.append(el("h2", { textContent: "Controleer het model hieronder" }));
+  if (s.warnings.length) box.append(el("strong", { textContent: "Let op" }), list(s.warnings));
+  if (!s.missing.length && s.needs_confirmation) {
+    box.append(el("strong", { textContent: "Aannames" }), list(s.assumptions));
+    box.append(el("button", { className: "primary", textContent: "Klopt, reken door", onclick: () => act("/confirm") }));
+  } else if (!s.missing.length) box.append(el("span", { className: "small", textContent: "Aannames: " + s.assumptions.join(", ") + "." }));
+}
+function cell(value, before, text) {
+  const changed = old && JSON.stringify(value ?? null) !== JSON.stringify(before ?? null);
+  return el("td", { textContent: value == null ? "–" : text ?? plain(value), className: changed ? "new" : "" });
+}
+function row(label, value, before, text) { const c = cell(value, before, text); return [el("dt", { textContent: label }), el("dd", {}, el("span", { textContent: c.textContent, className: c.className }))]; }
+function showInputs() {
+  const d = state.data, o = old?.data ?? {}, box = $("inputs"); box.replaceChildren();
+  const cols = [["gamma_nat", "γ nat"], ["gamma_sat", "γ sat"], ["RR", "RR"], ["CR", "CR"], ["Ca", "Cα"], ["cv", "cv (m²/s)"], ["OCR", "OCR"], ["POP", "POP (kPa)"]];
+  if (d.soils.length !== 0 && Object.keys(d.soils).length) {
+    if (Object.values(d.soils).some(s => s.ch != null)) cols.splice(6, 0, ["ch", "ch (m²/s)"]);
+    const t = el("table", {}, el("tr", {}, el("th", { textContent: "Grondsoort" }), ...cols.map(c => el("th", { textContent: c[1] }))));
+    for (const [name, s] of Object.entries(d.soils)) t.append(el("tr", {}, el("td", { textContent: name }), ...cols.map(([k]) =>
+      k === "cv" && s.drained ? cell(true, o.soils?.[name]?.drained, "gedraineerd") : cell(s[k], o.soils?.[name]?.[k]))));
+    box.append(el("div", { className: "scroll" }, t));
+  }
+  const dl = el("dl"), f = d.fill, m = (x, d = 2) => nl(x, d) + " m";
+  const join = (...parts) => parts.filter(Boolean).join(", ");
+  dl.append(...row("Maaiveld", d.ground_level, o.ground_level, d.ground_level != null && nl(d.ground_level) + " m NAP"));
+  dl.append(...row("Grondwater", d.water_level, o.water_level, d.water_level != null && nl(d.water_level) + " m NAP"));
+  dl.append(...row("Ophoging", f.lifts.length ? f.lifts : null, o.fill?.lifts?.length ? o.fill.lifts : null, f.lifts.map(l => `${m(l.thickness)} op dag ${Math.round(l.day)}`).join("; ")));
+  dl.append(...row("γ ophoging", f.gamma_nat ?? f.gamma_sat, o.fill?.gamma_nat ?? o.fill?.gamma_sat, `${f.gamma_nat ?? "?"} nat, ${f.gamma_sat ?? "?"} sat`));
+  const s = d.surcharge, dr = d.drains, c = d.compensation;
+  dl.append(...row("Overhoogte", s, o.surcharge, s && join(s.thickness != null && m(s.thickness), s.day != null && "vanaf dag " + Math.round(s.day), s.removal != null && "tot dag " + Math.round(s.removal))));
+  dl.append(...row("Drains", dr, o.drains, dr && join(dr.spacing != null && "h.o.h. " + m(dr.spacing), dr.bottom != null && `tot ${nl(dr.bottom, 1)} m NAP`, dr.length != null && m(dr.length, 1) + " lang", dr.day != null && "op dag " + Math.round(dr.day), dr.pattern)));
+  dl.append(...row("Compensatie", c, o.compensation, c && join(c.thickness != null && m(c.thickness), c.at != null && "op niveau op " + when(c.at), c.target_level != null && nl(c.target_level) + " m NAP", c.placed != null && "aanbrengen op dag " + Math.round(c.placed))));
+  box.append(dl);
+}
+function showProfile() {
+  const d = state.data, box = $("profile"); box.replaceChildren();
+  if (d.ground_level == null || !d.layers.length) { box.append(el("p", { className: "small", textContent: "Het grondprofiel verschijnt zodra maaiveld en lagen bekend zijn." })); return; }
+  const W = 190, H = 250, top = d.ground_level, bottom = d.layers.at(-1).bottom, y = l => 14 + (top - l) / (top - bottom) * (H - 24);
+  const g = svg("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Grondprofiel" });
+  const color = n => /klei/.test(n) ? "--clay" : /veen/.test(n) ? "--peat" : /zand/.test(n) ? "--sand" : "--other";
+  let a = top, last = -99;
+  const level = l => { if (y(l) - last > 12) { g.append(svg("text", { x: 134, y: y(l) + 4 }, nl(l, 1))); last = y(l); } };
+  level(top);
+  for (const l of d.layers) {
+    g.append(svg("rect", { x: 4, y: y(a), width: 122, height: Math.max(1, y(l.bottom) - y(a)), style: `fill:var(${color(l.soil)});stroke:var(--surface);stroke-width:2` }));
+    if (y(l.bottom) - y(a) > 14) g.append(svg("text", { x: 12, y: (y(a) + y(l.bottom)) / 2 + 4, class: "strong" }, l.soil));
+    level(l.bottom); a = l.bottom;
+  }
+  const dr = d.drains, tip = dr && (dr.bottom ?? (dr.length != null ? top - dr.length : null));
+  if (tip != null) for (const x of [82, 98, 114]) g.append(svg("line", { x1: x, x2: x, y1: y(top), y2: y(Math.max(tip, bottom)), style: "stroke:var(--ink);stroke-width:1.5;stroke-dasharray:4 3" }));
+  if (d.water_level != null && d.water_level <= top && d.water_level >= bottom) g.append(svg("line", { x1: 0, x2: 130, y1: y(d.water_level), y2: y(d.water_level), style: "stroke:var(--s1);stroke-width:2" }));
+  box.append(g);
+}
+
+// ---------------------------------------------------------------- Resultaten
+function series() {
+  const s = state, out = [{ name: "Huidig", r: s.result, color: "var(--s1)" }];
+  if (s.previous) out.push({ name: "Vorige", r: s.previous, color: "var(--muted)", dash: "5 4" });
+  Object.entries(s.variants).forEach(([name, r], i) => out.push({ name, r, color: `var(--s${i + 2})` }));
+  return out;
+}
+function showResults() {
+  $("results").hidden = !state.result; $("results").append($("tip")); $("tip").hidden = true;
+  if (!state.result) return;
+  const all = series();
+  $("legend").replaceChildren(...all.map(s => { const k = svg("svg", { width: 22, height: 8 }); k.append(svg("line", { x1: 0, x2: 22, y1: 4, y2: 4, style: `stroke:${s.color};stroke-width:2;stroke-dasharray:${s.dash ?? "none"}` })); return el("span", {}, k, s.name); }),
+    el("button", { textContent: log ? "Tijd lineair" : "Tijd logaritmisch", onclick: () => { log = !log; showResults(); } }));
+  plot($("plot1"), all, "settlement", true, 300); plot($("plot2"), all, "surface", false, 200);
+  showNumbers(all);
+}
+function ticks(a, b, n) { const raw = (b - a) / n, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].find(m => m * p >= raw) * p, out = []; for (let v = Math.ceil(a / step - 1e-9) * step; v <= b + 1e-9; v += step) out.push(Math.abs(v) < 1e-9 ? 0 : v); return out; }
+function plot(box, all, key, down, H) {
+  const W = Math.max(300, box.clientWidth), L = 48, R = 14, T = 10, B = 26, r = state.result, end = Math.max(...all.map(s => s.r.end));
+  const x = t => log ? L + Math.log10(Math.max(t, 1)) / Math.log10(end) * (W - L - R) : L + t / end * (W - L - R);
+  const values = all.flatMap(s => s.r[key]), target = key === "surface" ? r.compensation?.target : null;
+  let lo = down ? 0 : Math.min(...values), hi = Math.max(...values, target ?? -1e9);
+  if (hi - lo < 0.05) hi = lo + 0.05; hi += (down ? 0.14 : 0.05) * (hi - lo);
+  const y = v => down ? T + (v - lo) / (hi - lo) * (H - T - B) : H - B - (v - lo) / (hi - lo) * (H - T - B);
+  const g = svg("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": down ? "Zetting in meter tegen de tijd" : "Niveau bovenkant ophoging tegen de tijd" });
+  for (const v of ticks(lo, hi, H > 250 ? 5 : 4)) g.append(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), style: "stroke:var(--line)" }), svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, nl(v, hi - lo < 1 ? 2 : 1)));
+  const Y = 365.25, marks = log ? [1, 10, 100, Y, 10 * Y, 30 * Y, 100 * Y] : ticks(0, end / Y, W < 500 ? 4 : 8).map(v => v * Y);
+  let last = -99;
+  for (const t of marks.filter(t => t <= end * 1.0001)) if (x(t) - last > 44) { last = x(t); g.append(svg("text", { x: Math.min(x(t), W - R - 14), y: H - 8, "text-anchor": "middle" }, t === 0 ? "0" : log && t < Y ? t + " d" : nl(t / Y, (t / Y) % 1 > .01 && end < 8 * Y ? 1 : 0) + " jr")); }
+  if (target != null) g.append(svg("line", { x1: L, x2: W - R, y1: y(target), y2: y(target), style: "stroke:var(--ink);stroke-dasharray:2 3" }), svg("text", { x: L + 6, y: y(target) - 5, class: "strong" }, `streefniveau ${nl(target)} m NAP`));
+  for (const s of [...all].reverse()) g.append(svg("path", { d: s.r.days.map((t, i) => (i ? "L" : "M") + x(t).toFixed(1) + " " + y(s.r[key][i]).toFixed(1)).join(""), style: `fill:none;stroke:${s.color};stroke-width:2;stroke-linejoin:round;stroke-dasharray:${s.dash ?? "none"}` }));
+  if (down) r.residuals.forEach((q, i) => { // restzetting: van niveau op het beginmoment naar niveau op het eindmoment
+    const a = q.settlement_start, b = a + q.residual;
+    g.append(svg("line", { x1: x(q.start), x2: x(q.end), y1: y(a), y2: y(a), style: "stroke:var(--ink);stroke-dasharray:2 3" }));
+    for (const [t, v] of [[q.start, a], [q.end, b]]) g.append(svg("circle", { cx: x(t), cy: y(v), r: 4.5, style: "fill:var(--s1);stroke:var(--surface);stroke-width:2" }));
+    g.append(svg("text", { x: x(q.start), y: y(a) + 19, "text-anchor": "middle", class: "strong" }, "R" + (i + 1)));
+  });
+  const cross = svg("line", { y1: T, y2: H - B, style: "stroke:var(--muted)", visibility: "hidden" }); g.append(cross);
+  g.onpointermove = e => {
+    const px = e.clientX - g.getBoundingClientRect().left, f = Math.min(1, Math.max(0, (px - L) / (W - L - R))), t = log ? end ** f : f * end;
+    cross.setAttribute("x1", x(t)); cross.setAttribute("x2", x(t)); cross.setAttribute("visibility", "visible");
+    const tip = $("tip"); box.append(tip); tip.hidden = false;
+    tip.replaceChildren(el("strong", { textContent: when(t) }), ...all.filter(s => t <= s.r.end * 1.0001).map(s => el("div", { textContent: `${s.name}: ${nl(at(s.r, key, t))} m` })));
+    tip.style.top = "10px"; tip.style.left = (px > W / 2 ? px - tip.offsetWidth - 12 : px + 12) + "px";
+  };
+  g.onpointerleave = () => { cross.setAttribute("visibility", "hidden"); $("tip").hidden = true; };
+  box.replaceChildren(g);
+}
+function at(r, key, t) { let i = r.days.findIndex(d => d > t); if (i < 0) return r[key].at(-1); if (i === 0) return r[key][0]; const f = (t - r.days[i - 1]) / (r.days[i] - r.days[i - 1]); return r[key][i - 1] + f * (r[key][i] - r[key][i - 1]); }
+function showNumbers(all) {
+  const t = el("table", { style: "margin-top:12px" }, el("tr", {}, el("th", { textContent: "" }), ...all.map(s => el("th", { textContent: s.name }))));
+  const add = (label, f) => t.append(el("tr", {}, el("td", { textContent: label }), ...all.map(s => el("td", { textContent: f(s.r) ?? "–" }))));
+  add("Zetting op het einde", r => `${nl(r.final)} m (${when(r.end)})`);
+  // Restzettingen van het huidige model, ook afgelezen in de andere lijnen
+  state.result.residuals.forEach((q, i) => add(`R${i + 1}: restzetting ${when(q.start)} tot ${when(q.end)}`, r => q.end <= r.end * 1.0001 ? `${nl(at(r, "settlement", q.end) - at(r, "settlement", q.start))} m` : null));
+  if (all.some(s => s.r.compensation)) { add("Zettingscompensatie", r => r.compensation && nl(r.compensation.thickness) + " m"); add("Bruto blijvende ophoging", r => r.compensation && nl(r.compensation.gross) + " m"); }
+  if (all.some(s => s.r.surcharge)) add("Tijdelijke overhoogte", r => r.surcharge && `${nl(r.surcharge.thickness)} m, dag ${Math.round(r.surcharge.day)} tot ${Math.round(r.surcharge.removal)}`);
+  if (all.some(s => s.r.drains)) add("Drainafstand", r => r.drains && nl(r.drains.spacing) + " m");
+  $("numbers").replaceChildren(t);
+}
+
+// ---------------------------------------------------------------- Bediening
+$("talk").onpointerdown = e => { e.preventDefault(); $("talk").setPointerCapture(e.pointerId); startTalk(); };
+$("talk").onpointerup = $("talk").onpointercancel = stopTalk;
+$("talk").oncontextmenu = e => e.preventDefault();
+const free = e => e.code === "Space" && !["INPUT", "BUTTON"].includes(document.activeElement.tagName) || e.code === "Space" && document.activeElement === $("talk");
+addEventListener("keydown", e => { if (free(e)) { e.preventDefault(); if (!e.repeat) startTalk(); } });
+addEventListener("keyup", e => { if (e.code === "Space" && held) { e.preventDefault(); stopTalk(); } });
+addEventListener("blur", stopTalk);
+$("typed").onsubmit = e => { e.preventDefault(); const text = $("text").value.trim(); if (text && !busy) { $("text").value = ""; act("/talk", { text }, "Bezig met invullen…"); } };
+$("undo").onclick = () => act("/undo");
+const fresh = path => { if (busy) return; $("log").replaceChildren(); $("undo").blur(); act(path); };
+$("example").onclick = () => fresh("/example");
+$("reset").onclick = () => { if (confirm("Het hele model wissen?")) fresh("/reset"); };
+$("download").onclick = () => el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(state.data, null, 2)], { type: "application/json" })), download: "zettingsmodel.json" }).click();
+addEventListener("resize", () => { if (state?.result) showResults(); });
+fetch("/state").then(r => r.json()).then(out => {
+  show(out.state);
+  if (!out.has_key) say("Er is nog geen API-sleutel. Zet OPENROUTER_API_KEY in poc/voice/.env en start opnieuw. Het voorbeeld werkt wel.", "bad");
+  else say("Begin bijvoorbeeld met: maaiveld op 0, grondwater op min 1. Slappe klei tot min 6, dan zand tot min 10.", "tool");
+});
+</script>
+</body>
+</html>

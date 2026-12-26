@@ -1,0 +1,254 @@
+# A-Settlement
+
+**In English.** A-Settlement calculates the settlement of soft soil under fills over time. It combines the NEN-Bjerrum
+isotach model with Darcy consolidation, vertical drains (Hansbo), load spreading (Buisman) and fill that loses weight as it
+sinks below the groundwater. `Model1D` handles wide fills and `Model2D` cross-sections with slopes, one vertical at a time.
+The solver is written in Zig and a 1D calculation takes a few milliseconds. Input and output are Pydantic models. The API and
+error messages are in English, the rest of this page is in Dutch; the example below speaks for itself. Results have been
+checked against analytical solutions and D-Settlement, not against field measurements. No warranty: check results yourself.
+
+Zettingsmodel in Zig met een Python-API: NEN-Bjerrum (isotachen), Darcy-consolidatie, Hansbo-drains,
+spanningsspreiding volgens Buisman en onderwaterzakken. Versie 0.1.0.
+
+    pip install a-settlement            # of: uv pip install a-settlement
+
+## Rekenvoorbeeld
+Drie meter ophoging op slappe klei, met drains en een meter tijdelijke overhoogte:
+
+```python
+from asettlement import Drains, Layer, Lift, Model1D, Soil, SoilProfile
+
+sand = Soil(name="sand", gamma_nat=18, gamma_sat=20)
+soft_clay = Soil(name="soft clay", gamma_nat=14.5, gamma_sat=14.5, RR=0.03, CR=0.23, Ca=0.012, cv=7e-8, ch=1.4e-7, POP=10)
+clay = Soil(name="clay", gamma_nat=16.0, gamma_sat=16.0, RR=0.02, CR=0.16, Ca=0.006, cv=1.7e-7, ch=3.4e-7, OCR=1.3)
+
+top_layer = Layer(soil=soft_clay, bottom=-5.0)  # m NAP
+deep_layer = Layer(soil=clay, bottom=-9.0)
+
+model = Model1D(
+    profile=SoilProfile(ground_level=0.0, groundwater_level=-0.5, layers=[top_layer, deep_layer]),
+    loads=[
+        Lift(soil=sand, start=0, thickness=1.5),
+        Lift(soil=sand, start=60, thickness=1.5),
+        Lift(soil=sand, start=90, end=270, thickness=1.0),  # temporary surcharge
+    ],
+    drains=Drains(spacing=1.2, bottom=-8.0, start=14),
+)
+result = model.calculate(times=[60, 90, 270, 3650, 10950])
+
+result.settlement_at(270)                          # 0.97 m
+result.residual_settlement(270, 10950)             # 0.02 m, van dag 270 tot 30 jaar
+result.degree_of_consolidation(270, top_layer)     # 97 %, gemiddeld over de laag
+result.degree_of_consolidation(270, top_layer, method="min")   # 97 %, de slechtste cel
+```
+
+Twee standaardgrafieken, met `pip install "a-settlement[plot]"`:
+
+```python
+import matplotlib.pyplot as plt
+
+result.plot_settlement()              # ophoogschema, belasting op maaiveld en zetting tegen log(tijd)
+result.plot_depth([60, 270, 10950])   # wateroverspanning, korrelspanning en rek over de diepte
+plt.show()
+```
+
+Beide geven een matplotlib-`Figure`, dus opslaan kan met `.savefig("zetting.png")`.
+
+- **Eenheden**: m, dag, kPa en kN/m³; alleen `cv` en `ch` in m²/s. Alle niveaus in hetzelfde stelsel, bijvoorbeeld NAP.
+- **Grondsoorten**: een `Soil` geldt voor lagen én ophoging. Een ophoging gebruikt alleen de volumegewichten; een laag heeft
+  ook RR, CR, Ca, OCR of POP, en cv nodig (geen cv bij `drained=True`).
+- **Lagen**: van boven naar beneden, elk met alleen de onderkant. De bovenste begint op `ground_level`.
+- **`gamma_nat`** geldt boven water, **`gamma_sat`** eronder.
+- **Tijdelijk**: een belasting met `end` wordt die dag verwijderd; zonder `end` blijft hij liggen.
+- **Tijdstippen**: de methoden lezen alleen momenten uit `times`, zodat er niets stil wordt geïnterpoleerd. Op een dag waarop
+  een belasting verandert, geldt de toestand net ervoor.
+- **`degree_of_consolidation`** is het aanpassingspercentage 100·(1 - u/Δσ) voor de totale belasting op dat moment. Na het verwijderen
+  van overhoogte kan het boven 100 % komen: de laag zwelt dan nog.
+
+Meer op het resultaat: `settlement`, `load`, `excess_pressure`, `effective_stress`, `strain` en `levels`, als numpy-arrays.
+`result.history` bevat het vloeiende verloop in de tijd: zetting, hoogte van de ophoging zoals aangebracht en belasting op
+maaiveld (na onderwaterzakken). Dat staat ook in de JSON.
+
+## 1D of 2D
+| | `Model1D` | `Model2D` |
+|---|---|---|
+| Voor | brede ophoging, één profiel | dwarsprofiel met taluds of stroken |
+| Belastingen | `Lift` (grond), `UniformLoad` (kPa) | `FillPolygon` (grond), `StripLoad` en `UniformLoad` (kPa) |
+| Spreiding | geen | Buisman |
+| Uitkomst | `Result1D` | `Result2D`, met per verticaal een `Result1D` |
+
+```python
+from asettlement import FillPolygon, Model2D, StripLoad
+
+cross_section = Model2D(
+    profile=model.profile,
+    loads=[
+        FillPolygon(soil=sand, start=0, points=[(-20, 0), (-14, 3), (14, 3), (20, 0)]),
+        StripLoad(start=300, q=10, x1=-3, x2=3),
+    ],
+    verticals=[0, 14, 20],
+)
+result_2d = cross_section.calculate(times=[270, 10950])
+
+vertical = result_2d.at(x=14)              # Result1D, met dezelfde methoden als hierboven
+vertical.settlement_at(10950)              # 0.87 m
+```
+
+Voor het hele dwarsprofiel staan `result_2d.x` en `result_2d.results` in dezelfde volgorde.
+
+Alleen grond (`Lift`, `FillPolygon`) verliest gewicht als hij onder water zakt; druk in kPa niet. Slagen mogen verschillende
+gewichten hebben. De onderste zakt het eerst onder water: in 1D ligt een latere slag boven op de vorige, in 2D bepaalt de
+polygoon de hoogte.
+
+**Onderwaterzakken in 2D.** De teen voelt via de spreiding ook het gewicht van de ophoging ernaast, en die zakt veel dieper
+weg. Dat verlies telt mee. Het model rekent daarvoor eerst grove hulpverticalen door op de knikken van de ophoging en in het
+midden van elk stuk ertussen (bij brede stukken op 0,75 keer de profieldiepte van de knikken). Uit die zettingen volgt het
+gewichtsverlies langs de ophoging, en dat wordt gespreid naar elke gevraagde verticaal. Je eigen `verticals` hebben geen
+invloed op elkaar of op de nauwkeurigheid. Ten opzichte van een fijne, herhaalde berekening van hetzelfde model was de grootste
+fout 11 mm bij 2,6-3 m zetting (negen vormen); zonder deze stap was dat 87-310 mm.
+
+**Beperkingen van 2D.** Alleen de belasting is 2D: de lagen liggen horizontaal en water stroomt verticaal.
+- Het verlies van de droge toplaag (niet de ophoging) volgt alleen uit de zetting van de eigen verticaal.
+- Buisman geeft naast de ophoging minder spanning dan Boussinesq: houd daar rekening mee bij belendingen.
+
+**Opbarsten.** Wordt de wateroverspanning ergens zo groot als de totale spanning, dan is er geen korrelspanning meer over en
+bestaat er geen evenwicht. De berekening stopt dan met een fout die dag, niveau en grondsoort noemt (grens: σ' < 0,1 % van
+σ'0). Dit gebeurt vooral bij de teen, met een dichte laag op een doorlatende die zijn water niet kwijt kan. Het model kent
+alleen verticale stroming; water dat in werkelijkheid opzij wegloopt, blijft hier zitten.
+
+## JSON en REST
+Alle invoer en uitvoer zijn Pydantic-modellen, dus ze passen direct achter een REST-API:
+
+```python
+from fastapi import FastAPI
+from asettlement import Model1D, Result1D
+
+app = FastAPI()
+
+@app.post("/settlement")
+def settlement(model: Model1D, times: list[float]) -> Result1D:
+    return model.calculate(times)
+```
+
+Zonder server werkt `model.model_dump_json()` en `Model1D.model_validate_json(tekst)`. "Blijft liggen" is in Python
+`math.inf` en in JSON de tekst `"Infinity"`; weglaten mag ook. Elke belasting heeft in JSON een `type`: `lift`, `uniform`,
+`polygon` of `strip`.
+
+## Aannames
+- Druk en samendrukking zijn positief.
+- Lineaire rek.
+- Consolidatie met `cv` (m²/s) en voor drains `ch`. Intern volgt daaruit
+  k0 = cv·γw·CR/(ln10·σp)·OCR^(RR/CR) en k = k0·10^(-ε/CR). Voorbij de grensspanning is cv dan constant;
+  daaronder is hij een factor CR/RR hoger, en kruiprek verlaagt hem iets.
+- `drained=True` houdt u in een laag op 0. Gebruik dit alleen voor zand dat tot buiten de ophoging doorloopt.
+- Water is onsamendrukbaar: de term n/Kw uit D-Settlement is weggelaten.
+- Onderwaterzakken geldt voor de droge toplaag van de grond én voor de ophoging, zoals in D-Settlement.
+- Zetting van het hele grondprofiel bepaalt hoever de ophoging zakt; de grondwaterstand is constant.
+- Op t=0 is de grond in evenwicht met het eigen gewicht; OCR/POP legt de grensspanning
+  op de isotache van t0 = 1 dag (kruipsnelheid Cα/(ln10·t0)).
+- Met OCR=1 kruipt de grond op t=0 dus al snel, ook zonder belasting.
+
+## Tijdstappen
+Eén hele stap tegenover twee halve geeft de foutschatting; dt past zich aan zodat die
+onder `Settings.tolerance` blijft (gemiddeld over de diepte). Na elke belastingstap begint dt bij `Settings.first_step`.
+Wil je de wateroverspanning in de eerste minuten na een stap zien, kies dan een kleinere
+`first_step` (bijvoorbeeld 1e-5) en `tolerance`.
+
+## GEOLib
+Met `pip install "a-settlement[geolib]"` kun je een `DSettlementModel` direct doorrekenen, ook op Linux:
+
+```python
+from geolib.models import DSettlementModel
+from asettlement.geolib_adapter import calculate_dsettlement
+
+dm = DSettlementModel()
+dm.parse(Path("som.sli"))              # of opbouwen met add_soil, add_layer, ...
+result = calculate_dsettlement(dm)     # Result2D, dus result.at(x=...)
+```
+
+`convert_dsettlement(dm)` geeft in plaats daarvan onze eigen invoer: een `Model2D` per verticaal. De adapter vertaalt alleen;
+model en GEOLib veranderen niet. Wat onze kern niet kan, geeft een `NotSupported`-fout met de reden. Let bij zelf
+opgebouwde modellen op twee GEOLib-standaarden:
+- `stress_distribution_loads` staat op SIMULATE en wordt geweigerd; zet hem op NONE.
+- `precon_pressure_within_layer` staat op constant en geeft een waarschuwing: bij ons loopt σp met de diepte mee.
+
+Controle: van de 209 sommen in de GEOLib-testset geven alle 11 ondersteunde (23 verticalen) via GEOLib exact
+dezelfde uitkomst als zonder, en worden de andere 198 om dezelfde reden geweigerd.
+
+## Benchmark tegen D-Settlement
+Acht sommen uit GEOLib (D-Settlement 23.2; Darcy, NEN-Bjerrum, lineaire rek) zijn vastgelegd in
+`tests/test_dsettlement.py`. Verschil in % van de eindzetting:
+
+| Som | Eind | Grootste verschil onderweg |
+|---|---|---|
+| bm3-3f, g, h (rekmodel) | 0,1-0,2 | 0,1-0,2 |
+| bm3-3e (rekmodel) | 0,8 | 1,9 |
+| bm4-8c (consolidatie) | 0,0 | 3,9 |
+| Tutorial-1a, b, e (vier lagen) | 0,1-0,4 | 3,5-4,6 |
+| Tutorial-2c, d (drains; niet in de test), onder de ophoging | 0,0-0,1 | 6,6-6,9 |
+| idem, 25 m buiten de teen (zetting 0,1 m) | 1,8-3,7 | 2,9-4,0 |
+| idem, op de teen (D-Settlement 0,45-0,52 m, zie punt 5) | 26-39 | 26-39 |
+
+Verklaring van de verschillen:
+
+1. **Bergingsterm.** Bewust niet overgenomen, want de waterbalans sluit dan niet:
+
+       deze kern:      RR/(ln10·σ') · (σ̇ - u̇) + ε̇_kruip = Q(u)
+       D-Settlement:   RR/(ln10·σp) · (σ̇ - u̇) + ε̇_kruip = Q(u)      rek zelf wel met RR·log(σ')
+
+   met σp de initiële grensspanning en Q(u) de uitstroming. Boven σp loopt D-Settlement
+   achter (Tutorial-2), eronder voor (Tutorial-1). De eindzetting verandert nauwelijks. Afgeleid uit
+   de `.sld`-uitvoer, niet uit broncode: een nabouw met σp volgt Tutorial-2c op 0,3 %, bm4-8c op
+   0,8 % en Tutorial-1 op 0,9-1,2 % na dag 1.
+2. **Ons grid.** De vergelijking gebruikt cellen van 0,1-0,5 m; dat kost in Tutorial-1 tot 3 mm (0,8 %).
+   Met `cell_size=0.02, max_cell_size=0.5` is het 1 mm, met uniform 0,01 m verwaarloosbaar.
+3. **Tijdstappen van D-Settlement.** De eerste stap is 0,1 dag; dat geeft tot 16-20 mm op dag 1 in Tutorial-1.
+4. **Kolommen.** D-Settlement knipt een ophoging in kolommen met constante hoogte, wij rekenen met de echte
+   vorm. Een nabouw met dezelfde kolommen volgt bm3-13b en bm1-7 t/m 1-9 op 0,0001 kPa; het verschil met de
+   echte vorm is 0,3 kPa van 72 bij kolommen van 0,5 m, en 1,3 kPa bij de teen in Tutorial-2 (kolommen van 1 m).
+5. **Onderwaterzakken bij de teen.** D-Settlement lijkt de zetting lineair te interpoleren tussen de opgegeven verticalen.
+   In Tutorial-2 ligt er 35 m tussen teen en kruin, waardoor het gewichtsverlies boven het talud te klein is. Een nabouw
+   daarvan volgt hun belasting op de teen op 0,1-0,2 kPa, en geeft 460 mm waar D-Settlement 518 mm geeft; de rest zit in de
+   bovenste meter, waar de korrelspanning maar 2-3 kPa is. Dezelfde nabouw met een fijne zettingslijn geeft 351 mm, en onze
+   kern 314 mm. Dit is afgeleid uit de uitvoer en niet met D-Settlement zelf nagerekend.
+
+bm3-8f (20 % verschil) is geen bruikbare referentie: D-Settlement heeft daar één binnenpunt over de
+hoogte en geeft een negatieve korrelspanning en een terugspringende zetting.
+
+## Ontwikkelen
+    pip install ziglang numpy pydantic scipy pytest matplotlib d-geolib
+    python build.py
+    python -m pytest
+
+Getest met Zig 0.17.1. `ziglang` levert de compiler; een aparte installatie is niet nodig. Voor Windows, macOS en Linux
+(x86-64 en ARM) zijn er kant-en-klare wheels; op andere platformen compileert pip de kern zelf.
+
+Uitbrengen: verhoog `__version__` in `asettlement/__init__.py` en push een tag `v0.1.0`. GitHub Actions bouwt dan
+de wheels, test ze en publiceert ze op PyPI. Handmatig starten van de workflow publiceert op TestPyPI.
+
+| Bestand | Inhoud |
+|---|---|
+| `src/solver.zig` | De oplosser. Begin met lezen bij `nenBjerrum` en `stap`. |
+| `asettlement/_soil.py`, `_models.py`, `_result.py` | De publieke invoer en uitvoer |
+| `asettlement/_loads.py` | Belasting per cel en de spreiding volgens Buisman |
+| `asettlement/_submerging.py` | Gewichtsverlies van de ophoging ernaast (2D) |
+| `asettlement/_plots.py` | De twee standaardgrafieken |
+| `asettlement/_core.py` | Grid, beginspanningen en koppeling met Zig |
+| `asettlement/geolib_adapter.py`, `_sli.py` | GEOLib-adapter en vertaling van D-Settlement-invoer |
+| `examples/` | Voorbeelden in 1D en 2D, en een meting van de rekentijd |
+| `dsettlement.py` | Vergelijkt met de D-Settlement-resultaten uit de GEOLib-repository van Deltares |
+| `tests/` | Analytische oplossingen, Buisman, D-Settlement, GEOLib en de API |
+
+## Auteurs
+- Claude Opus 5.6
+- Tom Laumen - ARI.engineer
+
+## Licentie
+Copyright (C) 2026 Tom Laumen - ARI.engineer. Vrije software onder de GNU Affero General Public License,
+versie 3 of later (AGPL-3.0-or-later); zie `LICENSE`. Zonder enige garantie: controleer uitkomsten zelf voordat
+je er een ontwerp op baseert.
+
+De bestanden in `tests/dsettlement_data` zijn van Deltares en vallen onder de MIT-licentie in die map.
+
+A-Settlement is geen product van Deltares en is er niet aan verbonden. D-Settlement en GEOLib zijn van
+Deltares; ze worden hier alleen genoemd om resultaten te vergelijken en invoer in te lezen.
