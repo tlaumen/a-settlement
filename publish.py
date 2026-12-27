@@ -76,17 +76,32 @@ def test(tmp):
     run(python_in(venv), "-m", "pytest", "-q", "-W", "ignore", "tests", cwd=work, PYTHONPATH=os.pathsep.join([".", "tests"]))
 
 
+def pypirc_problem(repository):
+    """Waarom ~/.pypirc geen token voor deze repository geeft, of None als het er staat. Noemt alleen namen."""
+    path = Path.home() / ".pypirc"
+    if not path.exists():
+        return f"{path} bestaat niet"
+    config = configparser.RawConfigParser()
+    try:
+        config.read(path, "utf-8")
+    except configparser.Error as e:
+        return f"{path} is niet te lezen ({type(e).__name__}); elke regel hoort een [kop] of 'naam = waarde' te zijn"
+    if not config.has_section(repository):
+        return f"{path} heeft geen kop [{repository}], wel: {', '.join(f'[{s}]' for s in config.sections()) or 'geen enkele'}"
+    if not config.get(repository, "password", fallback=""):
+        return f"in {path} staat onder [{repository}] geen regel 'password = ...'"
+    return None
+
+
 def upload(files, repository):
     env = {}
-    config = configparser.RawConfigParser()
-    config.read(Path.home() / ".pypirc")
     if token := os.environ.get("UV_PUBLISH_TOKEN"):
         env = {"TWINE_USERNAME": "__token__", "TWINE_PASSWORD": token}
         print("Token: uit UV_PUBLISH_TOKEN")
-    elif config.has_option(repository, "password"):
-        print("Token: uit ~/.pypirc")
+    elif problem := pypirc_problem(repository):
+        print(f"Token: niet gevonden, want {problem}.\nTwine kijkt nu in de sleutelbos of vraagt om het token.")
     else:
-        print("Token: niet gevonden in UV_PUBLISH_TOKEN of ~/.pypirc; twine kijkt in de sleutelbos of vraagt erom")
+        print("Token: uit ~/.pypirc")
     run("uvx", "-q", "twine", "upload", "--repository", repository, *files, **env)
 
 

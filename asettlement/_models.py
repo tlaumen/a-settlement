@@ -121,8 +121,8 @@ class StripLoad(_Load):
 
 class Settings(Input):
     """Grid and time steps. The defaults suit most calculations."""
-    cell_size: Positive = 0.1
-    max_cell_size: Positive | None = Field(None, description="lets cells grow to this size away from layer boundaries")
+    cell_size: Positive = Field(0.05, description="at the edges of every layer [m]")
+    max_cell_size: Positive | None = Field(1.0, description="in the middle of a layer [m]; None gives equal cells")
     cell_growth: Annotated[float, Field(gt=1, allow_inf_nan=False)] = 1.5
     tolerance: Positive = 1e-2
     first_step: Positive = Field(1e-2, description="time step right after a load change [day]")
@@ -152,9 +152,9 @@ class Model1D(_Model):
     """One soil profile under infinitely wide loads: no load spreading."""
     loads: tuple[Annotated[Lift | UniformLoad, Field(discriminator="type")], ...] = ()
 
-    def calculate(self, times) -> Result1D:
-        """Result on the given days. On a day a load changes, this is the state just before the change."""
-        return _core.run(self, times)
+    def calculate(self, end) -> Result1D:
+        """Calculates up to day `end`. Loads that start later do not count."""
+        return _core.run(self, end)
 
 
 class Model2D(_Model):
@@ -173,7 +173,7 @@ class Model2D(_Model):
                 raise ValueError("a fill polygon must not go below ground level")
         return self
 
-    def calculate(self, times) -> Result2D:
-        """Result on the given days, for every vertical. On a day a load changes, this is the state just before the change."""
-        sinking = _submerging.calculate(self, times)
-        return Result2D(x=self.verticals, results=[_core.run(self, times, x, sinking) for x in self.verticals])
+    def calculate(self, end) -> Result2D:
+        """Calculates all verticals up to day `end`. Loads that start later do not count."""
+        sinking = _submerging.calculate(self, end)
+        return Result2D(x=self.verticals, results=[_core.run(self, end, x, sinking) for x in self.verticals])

@@ -33,13 +33,13 @@ def compare(sli, settings=None):
     s, m, opt = read_input(Path(sli).read_text(encoding="latin1"))
     results = read_results(Path(sli).with_suffix(".sld"))
     start = time.perf_counter()
-    ours = calculate(s, m, opt, results[0][2], settings)
+    ours = calculate(s, m, opt, results[0][2][-1], settings, times=results[0][2])
     ms = 1e3 * (time.perf_counter() - start) / len(ours)
     out = []
     for x, y, t, d in results:
         model, r = ours[x]
         if model.loads:
-            out.append(dict(x=x, t=t, ds=d[:, 0, 0], r=r, d=d, y=y, ms=ms, model=model))
+            out.append(dict(x=x, t=t, ds=d[:, 0, 0], ours=np.interp(t, r.times, r.settlement), r=r, d=d, y=y, ms=ms, model=model))
     return out
 
 
@@ -51,7 +51,7 @@ if __name__ == "__main__":
     for p in sorted(folder.glob("*/*.sli"), key=order):
         try:
             for c in compare(p):
-                ds, ours = c["ds"], c["r"].settlement
+                ds, ours = c["ds"], c["ours"]
                 largest = np.abs(ours - ds).max()
                 print(f"{p.stem:14s}{c['x']:7.1f}{ds[-1]:15.4f}{ours[-1]:10.4f}{largest:10.4f}"
                       f"{largest / np.abs(ds).max():7.1%}{c['ms']:7.1f}")

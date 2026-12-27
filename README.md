@@ -8,7 +8,7 @@ error messages are in English, the rest of this page is in Dutch; the example be
 checked against analytical solutions and D-Settlement, not against field measurements. No warranty: check results yourself.
 
 Zettingsmodel in Zig met een Python-API: NEN-Bjerrum (isotachen), Darcy-consolidatie, Hansbo-drains,
-spanningsspreiding volgens Buisman en onderwaterzakken. Versie 0.1.0.
+spanningsspreiding volgens Buisman en onderwaterzakken. Versie 0.2.0.
 
     pip install a-settlement            # of: uv pip install a-settlement
 
@@ -34,7 +34,7 @@ model = Model1D(
     ],
     drains=Drains(spacing=1.2, bottom=-8.0, start=14),
 )
-result = model.calculate(times=[60, 90, 270, 3650, 10950])
+result = model.calculate(end=10950)   # 30 jaar
 
 result.settlement_at(270)                          # 0.97 m
 result.residual_settlement(270, 10950)             # 0.02 m, van dag 270 tot 30 jaar
@@ -60,14 +60,16 @@ Beide geven een matplotlib-`Figure`, dus opslaan kan met `.savefig("zetting.png"
 - **Lagen**: van boven naar beneden, elk met alleen de onderkant. De bovenste begint op `ground_level`.
 - **`gamma_nat`** geldt boven water, **`gamma_sat`** eronder.
 - **Tijdelijk**: een belasting met `end` wordt die dag verwijderd; zonder `end` blijft hij liggen.
-- **Tijdstippen**: de methoden lezen alleen momenten uit `times`, zodat er niets stil wordt geïnterpoleerd. Op een dag waarop
-  een belasting verandert, geldt de toestand net ervoor.
+- **Tijdstippen**: je geeft alleen de einddatum. Het model bewaart de toestand op elke dag dat er iets verandert (slag, einde
+  van geleidelijk ophogen, verwijderen, start van de drains), daarna in een oplopende reeks vanaf 0,1 dag, en op het einde. De
+  methoden werken voor elke dag en interpoleren daartussen lineair. Op een dag met een sprong geldt de toestand net ervoor.
 - **`degree_of_consolidation`** is het aanpassingspercentage 100·(1 - u/Δσ) voor de totale belasting op dat moment. Na het verwijderen
   van overhoogte kan het boven 100 % komen: de laag zwelt dan nog.
 
-Meer op het resultaat: `settlement`, `load`, `excess_pressure`, `effective_stress`, `strain` en `levels`, als numpy-arrays.
-`result.history` bevat het vloeiende verloop in de tijd: zetting, hoogte van de ophoging zoals aangebracht en belasting op
-maaiveld (na onderwaterzakken). Dat staat ook in de JSON.
+Meer op het resultaat, als numpy-arrays en in de JSON:
+- per dag in `times`: `settlement`, `fill_height` (zoals aangebracht), `surface_load` (op maaiveld, na onderwaterzakken) en
+  `bottom_load` (in de onderste cel, na spreiding en onderwaterzakken);
+- per dag en per cel op `levels`: `excess_pressure`, `effective_stress` en `strain`.
 
 ## 1D of 2D
 | | `Model1D` | `Model2D` |
@@ -88,7 +90,7 @@ cross_section = Model2D(
     ],
     verticals=[0, 14, 20],
 )
-result_2d = cross_section.calculate(times=[270, 10950])
+result_2d = cross_section.calculate(end=10950)
 
 vertical = result_2d.at(x=14)              # Result1D, met dezelfde methoden als hierboven
 vertical.settlement_at(10950)              # 0.87 m
@@ -126,8 +128,8 @@ from asettlement import Model1D, Result1D
 app = FastAPI()
 
 @app.post("/settlement")
-def settlement(model: Model1D, times: list[float]) -> Result1D:
-    return model.calculate(times)
+def settlement(model: Model1D, end: float) -> Result1D:
+    return model.calculate(end)
 ```
 
 Zonder server werkt `model.model_dump_json()` en `Model1D.model_validate_json(tekst)`. "Blijft liggen" is in Python
@@ -148,7 +150,13 @@ Zonder server werkt `model.model_dump_json()` en `Model1D.model_validate_json(te
   op de isotache van t0 = 1 dag (kruipsnelheid Cα/(ln10·t0)).
 - Met OCR=1 kruipt de grond op t=0 dus al snel, ook zonder belasting.
 
-## Tijdstappen
+## Grid en tijdstappen
+Beide kiest het model zelf. Cellen zijn 0,05 m aan elke laagrand en groeien naar het midden van de laag met een factor 1,5 tot
+hooguit 1 m. Afwijken kan met `Settings(cell_size=..., max_cell_size=...)`, of per laag met `Layer(cell_size=...)`. In 40
+willekeurige profielen (tot 4 lagen van 1-8 m) scheelde de zetting hooguit 3 mm met een veel fijner grid. Lezen tussen twee
+opgeslagen dagen gaf daar hooguit 3 mm en 0,3 kPa verschil met een som die precies op die dag eindigt; meestal minder dan
+0,1 mm.
+
 Eén hele stap tegenover twee halve geeft de foutschatting; dt past zich aan zodat die
 onder `Settings.tolerance` blijft (gemiddeld over de diepte). Na elke belastingstap begint dt bij `Settings.first_step`.
 Wil je de wateroverspanning in de eerste minuten na een stap zien, kies dan een kleinere
@@ -172,8 +180,8 @@ opgebouwde modellen op twee GEOLib-standaarden:
 - `stress_distribution_loads` staat op SIMULATE en wordt geweigerd; zet hem op NONE.
 - `precon_pressure_within_layer` staat op constant en geeft een waarschuwing: bij ons loopt σp met de diepte mee.
 
-Controle: van de 209 sommen in de GEOLib-testset geven alle 11 ondersteunde (23 verticalen) via GEOLib exact
-dezelfde uitkomst als zonder, en worden de andere 198 om dezelfde reden geweigerd.
+Controle: van de 209 sommen in de GEOLib-testset geven alle 11 ondersteunde (23 verticalen) via GEOLib dezelfde
+uitkomst als zonder, en worden de andere 198 om dezelfde reden geweigerd.
 
 ## Benchmark tegen D-Settlement
 Acht sommen uit GEOLib (D-Settlement 23.2; Darcy, NEN-Bjerrum, lineaire rek) zijn vastgelegd in
@@ -184,9 +192,9 @@ Acht sommen uit GEOLib (D-Settlement 23.2; Darcy, NEN-Bjerrum, lineaire rek) zij
 | bm3-3f, g, h (rekmodel) | 0,1-0,2 | 0,1-0,2 |
 | bm3-3e (rekmodel) | 0,8 | 1,9 |
 | bm4-8c (consolidatie) | 0,0 | 3,9 |
-| Tutorial-1a, b, e (vier lagen) | 0,1-0,4 | 3,5-4,6 |
+| Tutorial-1a, b, e (vier lagen) | 0,0-0,1 | 3,5-4,6 |
 | Tutorial-2c, d (drains; niet in de test), onder de ophoging | 0,0-0,1 | 6,6-6,9 |
-| idem, 25 m buiten de teen (zetting 0,1 m) | 1,8-3,7 | 2,9-4,0 |
+| idem, 25 m buiten de teen (zetting 0,1 m) | 1,7-3,6 | 2,8-4,0 |
 | idem, op de teen (D-Settlement 0,45-0,52 m, zie punt 5) | 26-39 | 26-39 |
 
 Verklaring van de verschillen:
@@ -200,8 +208,8 @@ Verklaring van de verschillen:
    achter (Tutorial-2), eronder voor (Tutorial-1). De eindzetting verandert nauwelijks. Afgeleid uit
    de `.sld`-uitvoer, niet uit broncode: een nabouw met σp volgt Tutorial-2c op 0,3 %, bm4-8c op
    0,8 % en Tutorial-1 op 0,9-1,2 % na dag 1.
-2. **Ons grid.** De vergelijking gebruikt cellen van 0,1-0,5 m; dat kost in Tutorial-1 tot 3 mm (0,8 %).
-   Met `cell_size=0.02, max_cell_size=0.5` is het 1 mm, met uniform 0,01 m verwaarloosbaar.
+2. **Ons grid.** De vergelijking gebruikt het standaardgrid (0,05-1 m, fijner bij dunne proefmonsters); dat kost in
+   Tutorial-1 ongeveer 2 mm (0,5 %) ten opzichte van cellen van 0,01-0,1 m.
 3. **Tijdstappen van D-Settlement.** De eerste stap is 0,1 dag; dat geeft tot 16-20 mm op dag 1 in Tutorial-1.
 4. **Kolommen.** D-Settlement knipt een ophoging in kolommen met constante hoogte, wij rekenen met de echte
    vorm. Een nabouw met dezelfde kolommen volgt bm3-13b en bm1-7 t/m 1-9 op 0,0001 kPa; het verschil met de
@@ -223,8 +231,9 @@ hoogte en geeft een negatieve korrelspanning en een terugspringende zetting.
 Getest met Zig 0.17.1. `ziglang` levert de compiler; een aparte installatie is niet nodig. Voor Windows, macOS en Linux
 (x86-64 en ARM) zijn er kant-en-klare wheels; op andere platformen compileert pip de kern zelf.
 
-Uitbrengen: verhoog `__version__` in `asettlement/__init__.py` en push een tag `v0.1.0`. GitHub Actions bouwt dan
+Uitbrengen: verhoog `__version__` in `asettlement/__init__.py` en push een tag `v0.2.0`. GitHub Actions bouwt dan
 de wheels, test ze en publiceert ze op PyPI. Handmatig starten van de workflow publiceert op TestPyPI.
+Lokaal kan het met `python publish.py` (eerst `--dry-run` of `--test`); gebruik per versie maar één van de twee.
 
 | Bestand | Inhoud |
 |---|---|

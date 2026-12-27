@@ -2,6 +2,18 @@
 
 Versienummers volgen [Semantic Versioning](https://semver.org). Zolang de versie met 0 begint, kan de API nog veranderen.
 
+## 0.2.0
+
+- **Gewijzigd:** `calculate(end=...)` vervangt `calculate(times)`. Alle uitkomsten, ook over de diepte, worden op automatisch
+  gekozen dagen bewaard. `settlement_at`, `residual_settlement`, `degree_of_consolidation` en `plot_depth` werken nu voor elke
+  dag, met lineaire interpolatie.
+- **Gewijzigd:** `result.history` is vervallen; `fill_height` en `surface_load` staan direct op het resultaat. `load` heet nu
+  `bottom_load`.
+- **Gewijzigd:** het standaardgrid heeft cellen van 0,05 m aan de laagranden tot 1 m in het midden, in plaats van overal 0,1 m.
+  Zettingen kunnen daardoor enkele millimeters verschillen van 0.1.0.
+- **Gewijzigd:** `calculate_dsettlement(model, end=None)`, met standaard het einde van de consolidatie uit het model.
+- **Opgelost:** de zettingslijn in `plot_settlement` was tot 15 mm te grof vlak na de start van de drains.
+
 ## 0.1.0
 
 Eerste versie.

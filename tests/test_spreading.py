@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from exact import calculate
 from asettlement import Drains, FillPolygon, Layer, Lift, Model1D, Model2D, Soil, SoilProfile, StripLoad, UniformLoad
 from asettlement._loads import buisman, segments, thickness_at
 from dsettlement import read_results
@@ -23,8 +24,8 @@ def klei(water=0.0):
 def zetting(t, loads, water=0.0):
     """Op x = 0, in 1D of 2D naar gelang de belasting."""
     if all(l.type in ("lift", "uniform") for l in loads):
-        return Model1D(profile=klei(water), loads=loads).calculate(t).settlement
-    return Model2D(profile=klei(water), loads=loads, verticals=[0]).calculate(t).at(x=0).settlement
+        return calculate(Model1D(profile=klei(water), loads=loads), t).settlement
+    return calculate(Model2D(profile=klei(water), loads=loads, verticals=[0]), t).at(x=0).settlement
 
 
 def spanning(polygoon, x, z, gamma=1.0):
@@ -99,7 +100,7 @@ def test_niveaus_zijn_ten_opzichte_van_nap():
     def som(d):
         profile = SoilProfile(ground_level=d, groundwater_level=d - 0.5, layers=[Layer(soil=GROND, bottom=d - 10)])
         fill = FillPolygon(start=0, points=[(x, y + d) for x, y in TALUD], **GEWICHT)
-        return Model2D(profile=profile, loads=[fill], verticals=[0, 16]).calculate([10, 1000])
+        return calculate(Model2D(profile=profile, loads=[fill], verticals=[0, 16]), [10, 1000])
     a, b = som(0), som(3.7)
     assert a.x == (0, 16)
     for p, q in zip(a.results, b.results):
@@ -141,8 +142,8 @@ def test_opbarsten_geeft_duidelijke_fout():
                           layers=[Layer(soil=dicht, bottom=2.5), Layer(soil=slap, bottom=-2.5)])
     fill = lambda start, h: FillPolygon(start=start, points=[(-15, 3.5), (-9, 3.5 + h), (9, 3.5 + h), (15, 3.5)], **GEWICHT)
     model = Model2D(profile=profile, loads=[fill(0, 4)], verticals=[14])
-    model.calculate([1])
+    model.calculate(1)
     with pytest.raises(RuntimeError, match=r"loses its effective stress on day .* at level 2\.\d+ m in 'slappe klei', x = 14"):
-        model.calculate([10000])
+        model.calculate(10000)
     # Zoals de melding zegt: met drains is er wel evenwicht
-    model.model_copy(update={"drains": Drains(spacing=1.2, bottom=-2.5)}).calculate([10000])
+    model.model_copy(update={"drains": Drains(spacing=1.2, bottom=-2.5)}).calculate(10000)

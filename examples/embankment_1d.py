@@ -19,7 +19,7 @@ model = Model1D(
     ],
     drains=Drains(spacing=1.2, bottom=-8.0, start=14),
 )
-result = model.calculate(times=[60, 90, 270, 3650, 10950])
+result = model.calculate(end=10950)
 
 print(f"settlement on day 270     {result.settlement_at(270):.2f} m")
 print(f"residual up to 30 years   {result.residual_settlement(270, 10950):.2f} m")

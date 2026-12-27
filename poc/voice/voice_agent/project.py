@@ -12,7 +12,7 @@ import re
 
 import numpy as np
 
-from asettlement import Drains, Layer, Lift, Model1D, Settings, Soil, SoilProfile
+from asettlement import Drains, Layer, Lift, Model1D, Soil, SoilProfile
 
 YEAR = 365.25
 UNITS = {"dag": 1, "week": 7, "weken": 7, "maand": YEAR / 12, "jaar": YEAR, "jaren": YEAR}
@@ -400,12 +400,12 @@ class Project:
                 changes[day] = changes.get(day, 0) + dh
             return sorted(changes.items())
 
-        def run(extra, t):
+        def run(extra, end):
             soil = Soil(name="ophoging", gamma_nat=fill["gamma_nat"], gamma_sat=fill["gamma_sat"])
             loads = [Lift(soil=soil, start=day, thickness=h) for day, h in [*lifts, *([(placed, extra)] if extra else [])]]
             if surcharge:
                 loads.append(Lift(soil=soil, start=surcharge["day"], end=surcharge["removal"], thickness=surcharge["thickness"]))
-            return Model1D(profile=profile, loads=loads, drains=drains, settings=Settings(max_cell_size=0.5)).calculate(t)
+            return Model1D(profile=profile, loads=loads, drains=drains).calculate(end)
 
         # Zettingscompensatie: extra dikte c zodat de bovenkant op dag `at` op het streefniveau ligt
         extra = 0.0
@@ -420,7 +420,7 @@ class Project:
             if surcharge and surcharge["day"] <= at < surcharge["removal"]:
                 raise InputError(f"op {spoken_day(at)} ligt de tijdelijke overhoogte er nog; kies een moment vanaf "
                                  f"{spoken_day(surcharge['removal'])}")
-            extra = solve(lambda c: ground + design + c - float(run(c, [at]).settlement[0]) - target)
+            extra = solve(lambda c: ground + design + c - run(c, at).settlement_at(at) - target)
 
         steps = height_steps(extra)
         spans = [(r["start"], r["end"] or max(d["end"], r["start"])) for r in d["residuals"]]
@@ -429,18 +429,18 @@ class Project:
         t = np.unique(np.concatenate([np.geomspace(0.5, end, 140), np.linspace(0, min(end, 1.5 * steps[-1][0] + 30), 90),
                                       [0.0, end], sorted(moments)]))
         t = np.sort(np.concatenate([t[~np.isin(t, [s[0] for s in steps])], np.repeat([s[0] for s in steps], 2)]))
-        r = run(extra, t)
+        r = run(extra, end)
+        settlement = np.array([r.settlement_at(x) for x in t])
 
         height = np.array([sum(dh for day, dh in steps if day < x) for x in t])
         after = np.r_[False, np.diff(t) == 0]  # tweede punt op dezelfde dag: na de stap
         height[after] += [dict(steps)[x] for x in t[after]]
-        at_day = lambda x: int(np.searchsorted(t, x, side="right") - 1)
         return {
-            "days": t.tolist(), "settlement": r.settlement.tolist(), "surface": (ground + height - r.settlement).tolist(),
-            "end": float(end), "final": float(r.settlement[-1]),
-            "residuals": [{"start": a, "end": b, "settlement_start": float(r.settlement[at_day(a)]),
-                           "residual": float(r.settlement[at_day(b)] - r.settlement[at_day(a)]),
-                           "excess_pressure": float(r.excess_pressure[at_day(a)].max())} for a, b in spans],
+            "days": t.tolist(), "settlement": settlement.tolist(), "surface": (ground + height - settlement).tolist(),
+            "end": float(end), "final": float(settlement[-1]),
+            "residuals": [{"start": a, "end": b, "settlement_start": r.settlement_at(a),
+                           "residual": r.residual_settlement(a, b),
+                           "excess_pressure": float(r._at(r.excess_pressure, a).max())} for a, b in spans],
             "compensation": {"thickness": float(extra), "placed": placed, "at": comp.get("at"),
                              "target": None if "thickness" in comp else target,
                              "gross": design + float(extra)} if comp else None,

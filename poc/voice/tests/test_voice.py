@@ -8,7 +8,7 @@ import httpx
 import numpy as np
 import pytest
 
-from asettlement import Drains, Layer, Lift, Model1D, Settings, Soil, SoilProfile
+from asettlement import Drains, Layer, Lift, Model1D, Soil, SoilProfile
 from voice_agent.agent import Agent
 from voice_agent.openrouter import OpenRouter, ServiceError
 from voice_agent.project import EXAMPLE, InputError, Project, days
@@ -100,8 +100,8 @@ def test_whole_model_by_voice_equals_direct_calculation():
     direct = Model1D(
         profile=SoilProfile(ground_level=0, groundwater_level=-1, layers=[Layer(soil=k, bottom=-3), Layer(soil=z, bottom=-5), Layer(soil=k, bottom=-14)]),
         loads=[*(Lift(start=14 * i, thickness=1, soil=w) for i in range(4)), Lift(start=56, end=274, thickness=2, soil=w)],
-        drains=Drains(spacing=1.2, bottom=-14, start=30), settings=Settings(max_cell_size=0.5)).calculate(p.result["days"])
-    assert np.array_equal(direct.settlement, p.result["settlement"])
+        drains=Drains(spacing=1.2, bottom=-14, start=30)).calculate(p.result["end"])
+    assert [direct.settlement_at(d) for d in p.result["days"]] == p.result["settlement"]
 
     # Het taalmodel krijgt zijn eigen bericht ongewijzigd terug, met één antwoord per aanroep
     messages = fake.requests[1][1]["messages"]

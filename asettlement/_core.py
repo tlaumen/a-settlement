@@ -10,8 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
-from ._loads import moments, table
-from ._result import History, Result1D
+from ._loads import stored_times, table
+from ._result import Result1D
 
 _LN10 = math.log(10)
 _DAY = 86400.0  # s
@@ -77,12 +77,13 @@ def _drain_mu(drains, z, length, kh):
     return math.log(n / s) + drains.smear_ratio * math.log(s) - 0.75 + well
 
 
-def run(model, times, x=0.0, sinking=None, history=True) -> Result1D:
-    """Calculates one vertical of a Model1D or Model2D. `sinking` adds the weight loss of the fill beside it (2D).
-    Without `history` only the given times are calculated."""
-    t = np.atleast_1d(np.asarray(times, dtype=float)).copy()
-    if t.ndim != 1 or not len(t) or not np.isfinite(t).all() or (t < 0).any() or (np.diff(t) < 0).any():
-        raise ValueError("times must be finite, not negative and in ascending order")
+def run(model, end, x=0.0, sinking=None, times=()) -> Result1D:
+    """Calculates one vertical of a Model1D or Model2D up to day `end`. `sinking` adds the weight loss of the fill
+    beside it (2D). `times` are extra days to keep; for comparisons that must not interpolate."""
+    end = float(end)
+    if not math.isfinite(end) or end <= 0:
+        raise ValueError("end must be a positive number of days")
+    t = np.unique(np.r_[stored_times(model, end), times])
     profile, drains, settings, gamma_w = model.profile, model.drains, model.settings, model.gamma_water
     layers, ground = profile.layers, profile.ground_level
     water = ground - profile.groundwater_level  # depth
@@ -133,15 +134,10 @@ def run(model, times, x=0.0, sinking=None, history=True) -> Result1D:
     # The first column is the ground surface; the solver only gets the cells
     z0 = np.r_[1e-6, z]
     b_t, b_thickness, lift_loss, b_q, b_share = table(model.loads, z0, x, ground, gamma_w, model.submerging)
-    jumps = np.unique(b_t[b_t < t[-1]])
     if sinking is not None:
         b_t, b_thickness, b_q, b_share = sinking.apply(model, x, z0, b_t, b_thickness, lift_loss, b_q, b_share)
     q_surface, share_surface = b_q[:, 0], b_share[:, 0]
     b_q, b_share = b_q[:, 1:].copy(), b_share[:, 1:].copy()
-
-    # Extra times for a smooth history
-    requested = t
-    t = np.unique(np.r_[0.0, moments(jumps, t[-1]), jumps, t]) if history else t
 
     arrays = dict(h=h, sigma0=sigma0, sigma_p=sigma_p, rr=rr, cr=cr, ca=per_cell(lambda l: l.Ca),
                   t0=per_cell(lambda l: l.t0), kv=cv * to_k0, loss=loss, drained=drained, drain=drain,
@@ -166,22 +162,18 @@ def run(model, times, x=0.0, sinking=None, history=True) -> Result1D:
     if code:
         raise RuntimeError(f"calculation failed: {_ERRORS.get(code, code)}")
 
-    # History, with two points on a day the load jumps: just before and just after
-    double = np.sort(np.r_[t, jumps])
-    after = np.r_[False, np.diff(double) == 0]
-    row = np.where(after, np.searchsorted(b_t, double, side="right"), np.searchsorted(b_t, double, side="left"))
-    i, j = np.clip(row - 1, 0, len(b_t) - 1), np.clip(np.where(after, row - 1, row), 0, len(b_t) - 1)
-    f = np.where(b_t[j] > b_t[i], (double - b_t[i]) / np.where(b_t[j] > b_t[i], b_t[j] - b_t[i], 1), 0)
-    f = np.where(b_t[j] > b_t[i], f, (double >= b_t[j]) * 1.0)
+    # Fill and load at ground level, on a day of change just before it
+    j = np.clip(np.searchsorted(b_t, t, side="left"), 0, len(b_t) - 1)
+    i = np.maximum(j - 1, 0)
+    width = b_t[j] - b_t[i]
+    f = np.where(width > 0, np.clip((t - b_t[i]) / np.where(width > 0, width, 1), 0, 1), 1)
     at = lambda a: a[i] + (f if a.ndim == 1 else f[:, None]) * (a[j] - a[i])
-    thickness, s = at(b_thickness), np.interp(double, t, settlement)
+    thickness = at(b_thickness)
     foot = np.cumsum(thickness, axis=1) - thickness
-    sunk = (lift_loss * np.clip((s - water)[:, None] - foot, 0, thickness)).sum(axis=1) * model.submerging
-    past = History(times=double, settlement=s, fill_height=thickness.sum(axis=1), surface_load=at(q_surface) - at(share_surface) * sunk)
+    sunk = (lift_loss * np.clip((settlement - water)[:, None] - foot, 0, thickness)).sum(axis=1) * model.submerging
 
-    pick = np.searchsorted(t, requested) if history else slice(None)
-    settlement, load, sigma, u, strain = (a[pick] for a in (settlement, load, sigma, u, strain))
-    return Result1D(times=requested, history=past, settlement=settlement, load=load, levels=ground - z, cell_sizes=h,
+    return Result1D(times=t, settlement=settlement, fill_height=thickness.sum(axis=1),
+                  surface_load=at(q_surface) - at(share_surface) * sunk, bottom_load=load, levels=ground - z, cell_sizes=h,
                   layers=layers, cell_layers=tuple(np.repeat(np.arange(len(layers)), counts).tolist()), initial_stress=sigma0,
                   effective_stress=sigma, excess_pressure=u, strain=strain,
                   steps=out.steps, iterations=out.iterations, rejected_steps=out.rejected)

@@ -107,3 +107,12 @@ def moments(jumps, end):
         if b - a > 0.1:
             out.append(a + np.geomspace(0.1, b - a, 2 + math.ceil(8 * math.log10((b - a) / 0.1))))
     return np.concatenate(out) if out else np.array([])
+
+
+def stored_times(model, end):
+    """The days on which results are kept: every change (loads, drains), a series after each, and the end."""
+    changes = {t for load in model.loads for t in (load.start, load.start + getattr(load, "duration", 0.0), load.end)}
+    if model.drains:
+        changes.add(model.drains.start)
+    changes = np.unique([0.0, *(t for t in changes if t < end)])
+    return np.unique(np.r_[changes, moments(changes, end), end])

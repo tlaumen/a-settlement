@@ -8,6 +8,7 @@ import pytest
 from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
+from exact import calculate
 from asettlement import Drains, Layer, Lift, Model1D, Settings, Soil, SoilProfile, UniformLoad
 
 GW, DAG, LN10 = 9.81, 86400, math.log(10)
@@ -24,7 +25,8 @@ def profiel(*lagen, water=0.0, **kw):
 
 
 def bereken(profile, t, loads, tol=1e-2, dz=0.1, **kw):
-    return Model1D(profile=profile, loads=loads, settings=Settings(tolerance=tol, cell_size=dz), **kw).calculate(t)
+    settings = Settings(tolerance=tol, cell_size=dz, max_cell_size=None)
+    return calculate(Model1D(profile=profile, loads=loads, settings=settings, **kw), t)
 
 
 def lineair(dikte=4, **kw):
@@ -166,10 +168,10 @@ def test_onderwaterzakken_balans():
     r = bereken(PROFIEL, t, **KLEI)
     zonder = bereken(PROFIEL, t, submerging=False, **KLEI)
     assert (r.settlement > 0.3).all() and (r.settlement < zonder.settlement).all()
-    assert r.load == pytest.approx(18 * 3.5 - (18 - 20 + GW) * (r.settlement - 0.3) - GW * 0.3, abs=1e-6)
+    assert r.bottom_load == pytest.approx(18 * 3.5 - (18 - 20 + GW) * (r.settlement - 0.3) - GW * 0.3, abs=1e-6)
     # σ' + u = σ'0 + q in elke cel
-    s0 = r.effective_stress[0] + r.excess_pressure[0] - r.load[0]
-    assert r.effective_stress + r.excess_pressure == pytest.approx(s0 + r.load[:, None], abs=1e-6)
+    s0 = r.effective_stress[0] + r.excess_pressure[0] - r.bottom_load[0]
+    assert r.effective_stress + r.excess_pressure == pytest.approx(s0 + r.bottom_load[:, None], abs=1e-6)
     nat = r.levels < -0.3  # daarboven verliest de grond zelf ook gewicht
     assert s0[nat] == pytest.approx(r.initial_stress[nat], abs=1e-6)
 
@@ -233,7 +235,7 @@ def test_ophoging_van_verschillend_gewicht():
         s = brentq(lambda s: s - zetting(s, 18 + 9 * dikte), 0, 5)
         assert (s > 1) == boven_zand
         assert r.settlement[0] == pytest.approx(s, abs=1e-6)
-        assert r.load[0] == pytest.approx(18 + 9 * dikte - verlies(s), abs=1e-5)
+        assert r.bottom_load[0] == pytest.approx(18 + 9 * dikte - verlies(s), abs=1e-5)
 
 
 def test_opgesplitste_slag_geeft_hetzelfde():

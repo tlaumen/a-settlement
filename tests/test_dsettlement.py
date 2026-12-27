@@ -7,8 +7,7 @@ Verruim ze niet zonder te begrijpen waarom een som verslechtert.
 
 Het verschil in "verloop" bestaat uit (zie ook de README):
   - bergingsterm: D-Settlement gebruikt RR/(ln10·σp), wij RR/(ln10·σ') (tot ca. 8 mm in Tutorial-1b);
-  - ons grid: cellen van 0,1-0,5 m in deze vergelijking geeft tot 3 mm (0,8 %) in Tutorial-1.
-    Met cell_size=0.02, max_cell_size=0.5 is dat 1 mm. Een ander grid verschuift deze getallen dus;
+  - ons grid: het standaardgrid (0,05-1 m) geeft ca. 2 mm (0,5 %) in Tutorial-1. Een ander grid verschuift deze getallen dus;
   - de eerste tijdstap van D-Settlement (0,1 dag): tot 16 mm op dag 1 in Tutorial-1a/b.
 """
 from pathlib import Path
@@ -38,7 +37,7 @@ SOMMEN = [
 def test_dsettlement(som, eind, verloop):
     (u,) = compare(DATA / f"{som}.sli")
     ds, r = u["ds"], u["r"]
-    verschil = 100 * np.abs(r.settlement - ds) / ds[-1]
+    verschil = 100 * np.abs(u["ours"] - ds) / ds[-1]
     assert verschil[-1] < eind
     assert verschil.max() < verloop
 

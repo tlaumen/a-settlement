@@ -1,0 +1,88 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch: # publiceert op TestPyPI
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v6
+      - name: Tag gelijk aan __version__
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: grep -qx "__version__ = \"${GITHUB_REF_NAME#v}\"" asettlement/__init__.py
+      - name: Build sdist and wheels
+        run: |
+          uv build --sdist
+          for platform in manylinux_2_17_x86_64 manylinux_2_17_aarch64 musllinux_1_2_x86_64 \
+                          macosx_11_0_x86_64 macosx_11_0_arm64 win_amd64 win_arm64; do
+            ASETTLEMENT_PLATFORM=$platform uv build --wheel
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest, macos-15-intel]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Test the installed wheel
+        run: |
+          rm -rf asettlement  # test het pakket, niet de broncode ernaast
+          uv venv --python ${{ matrix.python }}
+          uv pip install --no-cache --no-index --no-deps --find-links dist --only-binary :all: a-settlement
+          uv pip install numpy pydantic scipy pytest d-geolib matplotlib
+          uv run --no-project python -m pytest -q
+
+  publish-testpypi:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

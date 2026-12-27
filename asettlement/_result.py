@@ -21,24 +21,20 @@ Array = _array({"type": "number"})
 Table = _array({"type": "array", "items": {"type": "number"}})  # [time, cell]
 
 
-class History(BaseModel):
-    """The course in time up to the last calculated day, with enough points for a smooth line. On a day a load
-    changes there are two points: just before and just after."""
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    times: Array = Field(description="[day]")
-    settlement: Array = Field(description="of the ground surface [m]")
-    fill_height: Array = Field(description="thickness of the fill as placed, at this vertical [m]")
-    surface_load: Array = Field(description="stress increase at ground level, after spreading and submerging [kPa]")
-
-
 class Result1D(BaseModel):
-    """The outcome for one vertical, from a Model1D or as part of a Result2D."""
+    """The outcome for one vertical, from a Model1D or as part of a Result2D.
+
+    The arrays hold the state on the days in `times`: every day something changes, more and more widely spaced days
+    after it, and the end. The methods interpolate linearly in between. On a day a load changes they give the state
+    just before the change.
+    """
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     times: Array = Field(description="[day]")
     settlement: Array = Field(description="of the ground surface, per time [m]")
-    load: Array = Field(description="stress increase in the lowest cell, after spreading and submerging, per time [kPa]")
+    fill_height: Array = Field(description="thickness of the fill as placed, at this vertical, per time [m]")
+    surface_load: Array = Field(description="stress increase at ground level, after spreading and submerging, per time [kPa]")
+    bottom_load: Array = Field(description="stress increase in the lowest cell, after spreading and submerging, per time [kPa]")
     levels: Array = Field(description="centre of each cell, from top to bottom [m]")
     cell_sizes: Array = Field(description="[m]")
     layers: tuple[Layer, ...] = Field(description="of the soil profile, from top to bottom")
@@ -47,17 +43,16 @@ class Result1D(BaseModel):
     effective_stress: Table = Field(description="[time, cell], kPa")
     excess_pressure: Table = Field(description="excess pore pressure, [time, cell], kPa")
     strain: Table = Field(description="linear strain, [time, cell]")
-    history: History
     steps: int
     iterations: int
     rejected_steps: int
 
     def settlement_at(self, time: float) -> float:
-        """Total settlement [m] on day `time`, which must be one of the calculated times."""
-        return float(self.settlement[self._index(time)])
+        """Total settlement [m] on day `time`."""
+        return float(self._at(self.settlement, time))
 
     def residual_settlement(self, start: float, end: float) -> float:
-        """Settlement [m] between two calculated times."""
+        """Settlement [m] between two days."""
         if end < start:
             raise ValueError("end must not be before start")
         return self.settlement_at(end) - self.settlement_at(start)
@@ -73,9 +68,8 @@ class Result1D(BaseModel):
         if layer not in self.layers:
             raise ValueError("this layer is not in the calculated soil profile")
         cells = np.array(self.cell_layers) == self.layers.index(layer)
-        i = self._index(time)
-        u = self.excess_pressure[i, cells]
-        load = self.effective_stress[i, cells] + u - self.initial_stress[cells]
+        u = self._at(self.excess_pressure, time)[cells]
+        load = self._at(self.effective_stress, time)[cells] + u - self.initial_stress[cells]
         h = self.cell_sizes[cells]
         if (load if method == "min" else np.average(load, weights=h)).min() < 1e-3:
             raise ValueError(f"layer {layer.soil.name!r} carries no load on day {time:g}")
@@ -90,18 +84,20 @@ class Result1D(BaseModel):
         return plot_settlement(self, first_day)
 
     def plot_depth(self, times):
-        """Excess pore pressure, effective stress and strain over the depth, on one or more calculated days.
+        """Excess pore pressure, effective stress and strain over the depth, on one or more days.
 
         Returns a matplotlib Figure.
         """
         from ._plots import plot_depth
-        return plot_depth(self, [self._index(t) for t in np.atleast_1d(times)])
+        return plot_depth(self, np.atleast_1d(times))
 
-    def _index(self, time):
-        i = int(np.abs(self.times - time).argmin())
-        if abs(self.times[i] - time) > 1e-6:
-            raise ValueError(f"day {time:g} was not calculated; add it to `times`")
-        return i
+    def _at(self, values, time):
+        """Row of `values` on day `time`, linear between two stored days."""
+        if not 0 <= time <= self.times[-1]:
+            raise ValueError(f"day {time:g} is outside the calculation, which runs from day 0 to {self.times[-1]:g}")
+        i = min(int(np.searchsorted(self.times, time, side="right")) - 1, len(self.times) - 2)
+        f = (time - self.times[i]) / (self.times[i + 1] - self.times[i])
+        return (1 - f) * values[i] + f * values[i + 1]
 
 
 class Result2D(BaseModel):

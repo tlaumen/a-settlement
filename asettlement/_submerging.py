@@ -19,7 +19,7 @@ import warnings
 
 import numpy as np
 
-from ._loads import buisman, moments
+from ._loads import buisman
 
 
 class Sinking:
@@ -40,7 +40,7 @@ class Sinking:
         fills = _fills(model)
         ground, gamma_w = model.profile.ground_level, model.gamma_water
         jumps = np.unique(b_t)
-        smooth = np.setdiff1d(moments(jumps, self.times[-1]), jumps)
+        smooth = np.setdiff1d(self.times, jumps)
         rows = np.r_[np.arange(len(b_t)), np.maximum(np.searchsorted(b_t, smooth, side="right") - 1, 0)]
         order = np.argsort(np.r_[b_t, smooth], kind="stable")
         t, rows = np.r_[b_t, smooth][order], rows[order]
@@ -81,7 +81,7 @@ class Sinking:
         return t, b_thickness, b_q - spread + own[:, None] * b_share, b_share
 
 
-def calculate(model, times, model_at=None, points=None, settings=None, previous=None) -> Sinking | None:
+def calculate(model, end, model_at=None, points=None, settings=None, previous=None) -> Sinking | None:
     """Settlement along the fill, from auxiliary verticals. None if nothing can sink.
 
     model_at gives the model at x if the soil varies along the fill. The tests use the other arguments for a fine
@@ -90,25 +90,23 @@ def calculate(model, times, model_at=None, points=None, settings=None, previous=
     from . import _core  # _core.run calls back into Sinking
 
     fills = _fills(model)
-    end = float(np.max(times, initial=0.0))
-    if not model.submerging or not fills or end <= 0:
+    if not model.submerging or not fills:
         return None
-    jumps = np.unique([m for load in model.loads for m in (load.start, load.end) if m < end])
-    t = np.unique(np.r_[0.0, moments(jumps, end), end])
     coarse = settings or model.settings.model_copy(update={"cell_size": 0.25, "max_cell_size": 1.0, "tolerance": 0.05})
-    x_ok, depth = [], []
+    x_ok, results = [], []
     for x in auxiliary_verticals(model) if points is None else points:
         m = (model_at(x) if model_at else model).model_copy(update={"settings": coarse})
         try:
-            settlement = _core.run(m, t, x, previous, history=False).settlement
+            result = _core.run(m, end, x, previous)
         except RuntimeError as e:
             warnings.warn(f"the submerging of the fill is estimated without x = {x:g}: {e}", stacklevel=3)
             continue
         x_ok.append(x)
-        depth.append(settlement - (m.profile.ground_level - m.profile.groundwater_level))
+        results.append((result, m.profile.ground_level - m.profile.groundwater_level))
     if len(x_ok) < 2:
         raise RuntimeError("the settlement along the fill cannot be calculated, because the ground heaves nearly everywhere")
-    return Sinking(x_ok, t, np.array(depth).T)
+    t = np.unique(np.concatenate([r.times for r, _ in results]))  # these differ if only some verticals have drains
+    return Sinking(x_ok, t, np.array([np.interp(t, r.times, r.settlement) - water for r, water in results]).T)
 
 
 def auxiliary_verticals(model):

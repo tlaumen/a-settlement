@@ -20,19 +20,18 @@ def _tidy(ax):
 
 
 def plot_settlement(result, first_day):
-    h = result.history
-    if not 0 < first_day < h.times[-1]:
-        raise ValueError("first_day must be positive and before the last calculated day")
+    if not 0 < first_day < result.times[-1]:
+        raise ValueError("first_day must be positive and before the end of the calculation")
     fig, (top, bottom) = plt.subplots(2, 1, sharex=True, figsize=(8, 7), height_ratios=[1, 1.8], layout="constrained")
 
     # Fill height on the left and load on the right, with their zeros at the same height. The two often have the same
     # shape, so the height is an area with some more headroom; otherwise the lines would cover each other.
     right = top.twinx()
-    area = top.fill_between(h.times, h.fill_height, color=_BLUE, alpha=0.2, linewidth=0)
-    height, = top.plot(h.times, h.fill_height, color=_BLUE, linewidth=2)
-    load, = right.plot(h.times, h.surface_load, color=_ORANGE, linewidth=2)
-    low, high = min(0.0, h.surface_load.min()), max(0.0, h.surface_load.max()) or 1.0
-    room = 1.3 * (h.fill_height.max() or 1.0)
+    area = top.fill_between(result.times, result.fill_height, color=_BLUE, alpha=0.2, linewidth=0)
+    height, = top.plot(result.times, result.fill_height, color=_BLUE, linewidth=2)
+    load, = right.plot(result.times, result.surface_load, color=_ORANGE, linewidth=2)
+    low, high = min(0.0, result.surface_load.min()), max(0.0, result.surface_load.max()) or 1.0
+    room = 1.3 * (result.fill_height.max() or 1.0)
     right.set_ylim(1.05 * low, 1.05 * high)
     top.set_ylim(low / high * room, room)
     top.set_ylabel("Fill height [m]")
@@ -40,13 +39,13 @@ def plot_settlement(result, first_day):
     top.legend([(area, height), load], ["fill height (left)", "load at ground level (right)"], loc="lower center",
                bbox_to_anchor=(0.5, 1), ncols=2, frameon=False)
 
-    bottom.plot(h.times, h.settlement, color=_BLUE, linewidth=2)
+    bottom.plot(result.times, result.settlement, color=_BLUE, linewidth=2)
     bottom.set_ylabel("Settlement [m]")
     bottom.invert_yaxis()
-    if h.settlement.min() > -0.005 * abs(h.settlement).max():  # 0 at the top, unless the ground really heaves
+    if result.settlement.min() > -0.005 * abs(result.settlement).max():  # 0 at the top, unless the ground really heaves
         bottom.set_ylim(top=0)
     bottom.set_xscale("log")
-    bottom.set_xlim(first_day, h.times[-1])
+    bottom.set_xlim(first_day, result.times[-1])
     bottom.xaxis.set_major_formatter(lambda t, _: f"{t:g}")
     bottom.set_xlabel("Time [days]")
     for ax in (top, bottom):
@@ -73,20 +72,21 @@ def _per_layer(result, values):
     return np.r_[values[first], values, values[last]][order], levels[order]
 
 
-def plot_depth(result, rows):
+def plot_depth(result, times):
     ground, bottoms = result.levels[0] + result.cell_sizes[0] / 2, [layer.bottom for layer in result.layers]
     fig, axes = plt.subplots(1, 3, sharey=True, figsize=(10, 6), layout="constrained")
     axes[1].plot(result.initial_stress, result.levels, color=_GREY, linewidth=1.5, linestyle="--", label="initial")
-    colors = plt.get_cmap("Blues")(np.linspace(0.4, 1, len(rows))) if len(rows) > 1 else [_BLUE]  # later is darker
+    colors = plt.get_cmap("Blues")(np.linspace(0.4, 1, len(times))) if len(times) > 1 else [_BLUE]  # later is darker
     for ax, values, label in zip(axes, (result.excess_pressure, result.effective_stress, 100 * result.strain),
                                  ("Excess pore pressure [kPa]", "Effective stress [kPa]", "Strain [%]")):
-        for row, color in zip(rows, colors):
-            x, levels = _per_layer(result, values[row]) if ax is axes[2] else (values[row], result.levels)
-            ax.plot(x, levels, color=color, linewidth=2, label=f"day {result.times[row]:g}")
+        rows = np.array([result._at(values, time) for time in times])
+        for time, row, color in zip(times, rows, colors):
+            x, levels = _per_layer(result, row) if ax is axes[2] else (row, result.levels)
+            ax.plot(x, levels, color=color, linewidth=2, label=f"day {time:g}")
         for bottom in bottoms[:-1]:
             ax.axhline(bottom, color=_GREY, linewidth=0.8)
         ax.set_xlabel(label)
-        if values[rows].min() > -0.005 * abs(values[rows]).max():  # start at 0, unless there are real negative values
+        if rows.min() > -0.005 * abs(rows).max():  # start at 0, unless there are real negative values
             ax.set_xlim(left=0)
         _tidy(ax)
     axes[0].set_ylabel("Level [m]")

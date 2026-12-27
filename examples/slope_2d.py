@@ -14,11 +14,11 @@ def lift(start, low, high, **end):
 
 
 places = {"centre": 0, "crest": CREST / 2, "halfway the slope": CREST / 2 + 6, "toe": CREST / 2 + 12}
-wide = model.calculate(TIMES)
+wide = model.calculate(TIMES[-1])
 result = Model2D(
-    profile=model.profile, drains=model.drains, settings=model.settings, verticals=places.values(),
+    profile=model.profile, drains=model.drains, verticals=places.values(),
     loads=[*(lift(14 * i, i, i + 1) for i in range(4)), lift(56, 4, 6, end=END)],
-).calculate(TIMES)
+).calculate(TIMES[-1])
 
 print(f"{'':20s}  9 months   30 years   residual [m]")
 for name, r in {"infinitely wide": wide, **{name: result.at(x=x) for name, x in places.items()}}.items():

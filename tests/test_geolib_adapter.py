@@ -26,7 +26,7 @@ from test_dsettlement import SOMMEN
 
 DATA = Path(__file__).with_name("dsettlement_data")
 GRID = Settings(cell_size=0.1, max_cell_size=0.5)
-T = [1, 30, 200, 3000]
+END = 3000
 
 
 def grond(naam, RR, CR, Ca, droog, nat, cv=None, **toestand):
@@ -86,14 +86,14 @@ GROND = [FillPolygon(start=0, **SLAG),
 
 
 def zelf_rekenen(x=0, loads=GROND, **kw):
-    return Model2D(profile=PROFIEL, loads=loads, verticals=[x], settings=GRID, **kw).calculate(T).at(x=x)
+    return Model2D(profile=PROFIEL, loads=loads, verticals=[x], settings=GRID, **kw).calculate(END).at(x=x)
 
 
 def test_zelf_opgebouwd_model_is_gelijk_aan_eigen_api():
     dm = model()
     ophogen(dm)
     voor = dm.model_dump_json()
-    uit = calculate_dsettlement(dm, T, GRID)
+    uit = calculate_dsettlement(dm, END, GRID)
     assert dm.model_dump_json() == voor  # het model van de gebruiker verandert niet
     assert uit.x == (0, 12)
     for x, r in zip(uit.x, uit.results):
@@ -110,11 +110,13 @@ def test_drains(soort, dw):
         drain_type=soort, range_from=-10, range_to=10, bottom_position=-7, center_to_center=1.2, width=0.1,
         thickness=0.004, diameter=0.3, grid=DrainGridType.TRIANGULAR,
         schedule=ScheduleValuesOff(start_of_drainage=timedelta(days=14), phreatic_level_in_drain=0)))
-    uit = calculate_dsettlement(dm, T, GRID)
+    uit = calculate_dsettlement(dm, END, GRID)
     d = Drains(spacing=1.2, bottom=-7, diameter=dw, start=14)
     for x, drains in ((0, d), (12, None)):  # x = 12 ligt buiten het drainveld
         zelf = zelf_rekenen(x, drains=drains)
-        assert uit.at(x=x).settlement == pytest.approx(zelf.settlement, rel=1e-5)
+        for dag in (1, 30, 200, END):  # zonder drains is hun startdag geen opgeslagen dag
+            assert uit.at(x=x).settlement_at(dag) == pytest.approx(zelf.settlement_at(dag), abs=1e-3)
+        assert uit.at(x=x).settlement[-1] == pytest.approx(zelf.settlement[-1], rel=1e-4)
 
 
 def test_trapezium_en_uniforme_belasting():
@@ -122,7 +124,7 @@ def test_trapezium_en_uniforme_belasting():
     dm.add_other_load("Trapezium", timedelta(days=5), Point(x=-14, z=1), TrapeziformLoad(gamma=18, height=2, xl=6, xm=16, xr=6))
     dm.add_other_load("Uniform", timedelta(days=40), Point(x=0, z=1), UniformLoad(gamma=10, height=1, y_application=1))
     zelf = zelf_rekenen(loads=[FillPolygon(start=5, **SLAG), OnzeUniformLoad(start=40, q=10)], submerging=False)
-    assert calculate_dsettlement(dm, T, GRID).at(x=0).settlement == pytest.approx(zelf.settlement, rel=1e-5)
+    assert calculate_dsettlement(dm, END, GRID).at(x=0).settlement == pytest.approx(zelf.settlement, rel=1e-5)
 
 
 def ds_resultaat(dm):
@@ -139,30 +141,29 @@ def test_benchmark_via_geolib(som, eind, verloop):
     invoer.parse(DATA / f"{som}.sli")
     uitvoer.parse(DATA / f"{som}.sld")
     t, ds = ds_resultaat(uitvoer)
-    (r,), (r_sld,) = (calculate_dsettlement(m, t).results for m in (invoer, uitvoer))
+    (r,), (r_sld,) = (calculate_dsettlement(m, t[-1]).results for m in (invoer, uitvoer))
 
     # Zelfde eisen als test_dsettlement.py ...
-    verschil = 100 * np.abs(r.settlement - ds) / ds[-1]
+    verschil = 100 * np.abs([r.settlement_at(d) for d in t] - ds) / ds[-1]
     assert verschil[-1] < eind and verschil.max() < verloop
-    # ... en precies dezelfde uitkomst als zonder GEOLib
+    # ... en dezelfde uitkomst als zonder GEOLib, op de interpolatie na
     (u,) = compare(DATA / f"{som}.sli")
     assert ds == pytest.approx(u["ds"], abs=1e-9)
     for q in (r, r_sld):
-        assert (q.settlement == u["r"].settlement).all() and (q.excess_pressure == u["r"].excess_pressure).all()
-        assert (q.effective_stress == u["r"].effective_stress).all()
+        assert q.settlement[-1] == pytest.approx(u["ours"][-1], rel=1e-3)
+        assert [q.settlement_at(d) for d in t] == pytest.approx(u["ours"], abs=0.01 * ds[-1])
 
 
 def test_waarschuwt_bij_constante_grensspanning():
     with pytest.warns(UserWarning, match="constant within a layer"):
-        calculate_dsettlement(model(), T)
+        calculate_dsettlement(model(), END)
 
 
-def test_standaardtijden():
+def test_standaard_einddatum():
     dm = model()
     ophogen(dm)
-    dm.set_calculation_times([timedelta(days=77), timedelta(days=777)])
     t = calculate_dsettlement(dm).at(x=0).times
-    assert {0, 30, 77, 200, 777, 10000} <= set(t) and (np.diff(t) > 0).all()
+    assert {0, 30, 200} <= set(t) and t[-1] == 10000
 
 
 @pytest.mark.parametrize("keuze, tekst", [
@@ -178,18 +179,18 @@ def test_weigert_wat_we_niet_kunnen(keuze, tekst):
     dm = model(**keuze)
     ophogen(dm)
     with pytest.raises(NotSupported, match=tekst):
-        calculate_dsettlement(dm, T)
+        calculate_dsettlement(dm, END)
 
 
 def test_weigert_cirkellast_en_ontbrekende_verticalen():
     dm = model()
     dm.add_other_load("Cirkel", timedelta(days=0), Point(x=0, z=1), CircularLoad(weight=25, alpha=1, R=2))
     with pytest.raises(NotSupported, match="circular"):
-        calculate_dsettlement(dm, T)
+        calculate_dsettlement(dm, END)
     dm = model()
     dm.set_verticals([])
     with pytest.raises(NotSupported, match="verticals"):
-        calculate_dsettlement(dm, T)
+        calculate_dsettlement(dm, END)
 
 
 def test_omgezet_model_is_gewone_invoer():
@@ -206,4 +207,4 @@ def test_ophogingen_van_verschillend_gewicht():
     dm.add_non_uniform_load("Zand", [Point(x=-14, z=1), Point(x=-8, z=3), Point(x=8, z=3), Point(x=14, z=1)], timedelta(days=0), 18, 20)
     dm.add_non_uniform_load("Licht", top, timedelta(days=30), 9, 13)
     licht = FillPolygon(start=30, points=[(p.x, p.z) for p in top], soil=Grond(name="licht", gamma_nat=9, gamma_sat=13))
-    assert calculate_dsettlement(dm, T, GRID).at(x=0).settlement == pytest.approx(zelf_rekenen(loads=[GROND[0], licht]).settlement, rel=1e-5)
+    assert calculate_dsettlement(dm, END, GRID).at(x=0).settlement == pytest.approx(zelf_rekenen(loads=[GROND[0], licht]).settlement, rel=1e-5)

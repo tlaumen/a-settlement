@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 from scipy.interpolate import PchipInterpolator
 
-from asettlement import Drains, FillPolygon, Layer, Model2D, Settings, Soil, SoilProfile, _core, _submerging
+from exact import calculate, run
+from asettlement import Drains, FillPolygon, Layer, Model2D, Settings, Soil, SoilProfile, _submerging
 
 ZAND = Soil(name="zand", gamma_nat=18, gamma_sat=20)
 KLEI = Soil(name="klei", gamma_nat=14, gamma_sat=14, RR=0.04, CR=0.3, Ca=0.015, cv=6e-8, POP=8)
@@ -43,10 +44,10 @@ def test_tegen_fijne_herhaalde_berekening(vorm):
     fijn = np.unique(np.concatenate([hulp] + [np.linspace(a, b, max(3, int((b - a) / 2) + 1)) for a, b in zip(hulp, hulp[1:])]))
     sinking = None
     for _ in range(5):
-        sinking = _submerging.calculate(m, T, points=fijn, settings=Settings(max_cell_size=0.5), previous=sinking)
-    referentie = np.array([_core.run(m, T, q, sinking).settlement for q in x])
-    los = np.array([_core.run(m, T, q).settlement for q in x])
-    uit = np.array([r.settlement for r in m.calculate(T).results])
+        sinking = _submerging.calculate(m, T[-1], points=fijn, settings=Settings(max_cell_size=0.5), previous=sinking)
+    referentie = np.array([run(m, T, q, sinking).settlement for q in x])
+    los = np.array([run(m, T, q).settlement for q in x])
+    uit = np.array([r.settlement for r in calculate(m, T).results])
     assert np.abs(los - referentie).max() > 0.08  # zonder koppeling is de fout groot
     assert np.abs(uit - referentie).max() < 0.015
 
@@ -68,17 +69,17 @@ def test_gespreid_verlies_is_som_van_lijnlasten():
 
 def test_verticalen_beinvloeden_elkaar_niet():
     loads = VORMEN["berm"]
-    samen, alleen = som(loads, [0, 15, 30]).calculate(T), som(loads, [30]).calculate(T)
+    samen, alleen = som(loads, [0, 15, 30]).calculate(T[-1]), som(loads, [30]).calculate(T[-1])
     assert (samen.at(x=30).settlement == alleen.at(x=30).settlement).all()
 
 
 def test_teen_zakt_minder_en_zonder_zakken_verandert_er_niets():
     m = som(VORMEN["symmetrisch"], [0, 24])
-    met, los = m.calculate(T), [_core.run(m, T, x) for x in (0, 24)]
+    met, los = calculate(m, T), [run(m, T, x) for x in (0, 24)]
     assert met.at(x=0).settlement == pytest.approx(los[0].settlement, abs=0.005)
     assert met.at(x=24).settlement[-1] < 0.85 * los[1].settlement[-1]
     droog = som(VORMEN["symmetrisch"], [24], submerging=False)
-    assert (droog.calculate(T).at(x=24).settlement == _core.run(droog, T, 24).settlement).all()
+    assert (calculate(droog, T).at(x=24).settlement == run(droog, T, 24).settlement).all()
 
 
 def test_plaats_van_hulpverticalen():

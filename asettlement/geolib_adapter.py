@@ -44,17 +44,16 @@ def convert_dsettlement(model) -> dict[float, Model2D]:
     return {x: _sli.make_model(s, choices, options, x) for x in _sli.verticals(s)}
 
 
-def calculate_dsettlement(model, times=None, settings: Settings | None = None) -> Result2D:
+def calculate_dsettlement(model, end=None, settings: Settings | None = None) -> Result2D:
     """Calculates all verticals of a DSettlementModel; returns a Result2D.
 
-    times     days; by default the moments of loading, the residual times and a logarithmic series up to
-              "end of consolidation"
+    end       last day; by default "end of consolidation" of the model
     settings  replaces the grid and time steps, which are otherwise chosen from the depth of the profile
 
     The model itself does not change. NotSupported if it uses something we cannot do.
     """
     s, choices, options = _read(model)
-    if times is None:
-        times = _sli.default_times(s, options)
-    results = {x: result for x, (_, result) in _sli.calculate(s, choices, options, times, settings).items()}
+    if end is None:
+        end = _sli.end_of_calculation(options)
+    results = {x: result for x, (_, result) in _sli.calculate(s, choices, options, end, settings).items()}
     return Result2D(x=results.keys(), results=results.values())

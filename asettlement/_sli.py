@@ -247,19 +247,19 @@ def make_model(s, m, opt, x) -> Model2D:
                  for a, b, p, g_nat, g_sat in fills if np.ptp([y for _, y in p]) > 0),
                *(UniformLoad(start=t1, q=q) for t1, q in uniform if t1 >= 0)],
         drains=drains, verticals=[x], initial_load=initial, submerging=submerging, gamma_water=gw,
-        settings=Settings(cell_size=min(0.1, total / 20), max_cell_size=max(0.5, total / 20)))
+        settings=Settings(cell_size=min(0.05, total / 20)))
 
 
-def calculate(s, m, opt, times, settings: Settings | None = None) -> dict:
-    """Calculates all verticals: {x: (model, Result1D)}. The submerging of the fill is shared by all verticals."""
+def calculate(s, m, opt, end, settings: Settings | None = None, times=()) -> dict:
+    """Calculates all verticals: {x: (model, Result1D)}; `times` are extra days to keep. The submerging of the fill is shared by all verticals."""
     def model_at(x):
         model = make_model(s, m, opt, x)
         return model.model_copy(update={"settings": settings}) if settings else model
 
     models = {x: model_at(x) for x in verticals(s)}
     loaded = next((model for model in models.values() if model.loads), None)
-    sinking = _submerging.calculate(loaded, times, model_at) if loaded else None
-    return {x: (model, _core.run(model, times, x, sinking)) for x, model in models.items()}
+    sinking = _submerging.calculate(loaded, end, model_at) if loaded else None
+    return {x: (model, _core.run(model, end, x, sinking, times)) for x, model in models.items()}
 
 
 def _layer(top, bottom, l, initial_load, gamma_water):
@@ -277,12 +277,5 @@ def verticals(s):
     return [numbers(r.split("=")[0])[0] for r in section(s, "VERTICALS").splitlines()[1:] if r.strip()]
 
 
-def default_times(s, opt):
-    """Moments of loading, residual times and a logarithmic series up to the end."""
-    end = value(opt, "End of consolidation")
-    block = section(s, "NON-UNIFORM LOADS") + section(s, "OTHER LOADS")
-    moments = [numbers(r.split("=")[0]) for r in block.splitlines() if "= Time" in r]
-    moments = [m[0] for m in moments] + [m[4] for m in moments if len(m) == 5 and m[3]]
-    residual = [numbers(r)[0] for r in section(s, "RESIDUAL TIMES").splitlines()[1:] if r.strip()]
-    t = np.unique(np.r_[0.0, np.geomspace(0.1, end, 50), end, moments, residual])
-    return t[(t >= 0) & (t <= end)]
+def end_of_calculation(opt):
+    return value(opt, "End of consolidation")
