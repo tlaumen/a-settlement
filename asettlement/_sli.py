@@ -11,7 +11,7 @@ import re
 import numpy as np
 
 from . import _core, _submerging
-from ._models import Drains, FillPolygon, Model2D, Settings, UniformLoad
+from ._models import Drains, FillPolygon, Model2D, Settings, StripLoad, UniformLoad
 from ._soil import Layer, Soil, SoilProfile
 
 
@@ -183,7 +183,8 @@ def make_model(s, m, opt, x) -> Model2D:
         under = np.c_[every, np.maximum(at(under, every), np.interp(every, *upper.T, left=-np.inf, right=-np.inf))]
 
     # Other loads: name, type, and then one or two rows of numbers
-    uniform, i = [], 0
+    uniform, strips, i = [], [], 0
+    submerging = bool(option(opt, "Submerging"))
     rows = [r for r in section(s, "OTHER LOADS").splitlines()[1:] if r.strip()]
     while i < len(rows):
         kind = int(rows[i + 1].split(":")[0])
@@ -198,20 +199,25 @@ def make_model(s, m, opt, x) -> Model2D:
             t1, g, hh = row
             xl, xm, xr, xp, yp = numbers(rows[i + 3].split("=")[0])
             y = max(0.0, yp - ground)
+            if xl == xr == y == 0 and (not submerging or 100 * gw < abs(g)):  # too thin to lose weight under water
+                strips.append((t1, g * hh, xp, xp + xm))
+                i += 4
+                continue
             corners = [(xp, y), (xp + xl, y + hh), (xp + xl + xm, y + hh), (xp + xl + xm + xr, y)]
             fills.append((t1, np.inf, corners, g, g))
-            if option(opt, "Submerging"):
+            if submerging:
                 raise NotSupported("trapeziform load with submerging")
             i += 4
         else:
             raise NotSupported("circular, rectangular or tank load")
 
-    submerging = bool(option(opt, "Submerging"))
+    if any(t1 < 0 for t1, *_ in strips):
+        raise NotSupported("strip load as initial load")
     if any(l[0] < 0 for l in fills) and submerging:
         raise NotSupported("initial load that submerges")
     if any(l[0] < 0 for l in fills):
         raise NotSupported("fill as initial load")
-    if fills and option(opt, "Stress distribution soil") == 1:
+    if (fills or strips) and option(opt, "Stress distribution soil") == 1:
         raise NotSupported("stress distribution according to Boussinesq")
     if fills and option(opt, "Stress distribution loads") == 1:
         raise NotSupported("stress distribution inside the fill; set stress_distribution_loads to NONE")
@@ -245,7 +251,8 @@ def make_model(s, m, opt, x) -> Model2D:
         loads=[*(FillPolygon(start=a, end=b, points=[(q, ground + y) for q, y in p],
                              soil=Soil(name=f"fill {g_nat:g}/{g_sat:g}", gamma_nat=g_nat, gamma_sat=g_sat))
                  for a, b, p, g_nat, g_sat in fills if np.ptp([y for _, y in p]) > 0),
-               *(UniformLoad(start=t1, q=q) for t1, q in uniform if t1 >= 0)],
+               *(UniformLoad(start=t1, q=q) for t1, q in uniform if t1 >= 0),
+               *(StripLoad(start=t1, q=q, x1=x1, x2=x2) for t1, q, x1, x2 in strips)],
         drains=drains, verticals=[x], initial_load=initial, submerging=submerging, gamma_water=gw,
         settings=Settings(cell_size=min(0.05, total / 20)))
 

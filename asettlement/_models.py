@@ -147,6 +147,16 @@ class _Model(Input):
                     raise ValueError(f"gamma_nat of fill {soil.name!r} is less than its weight under water")
         return self
 
+    def to_dsettlement(self, end):
+        """This model as a GEOLib DSettlementModel that calculates up to day `end`; write it with its serialize().
+
+        A Model1D becomes a very wide fill in 2D with one vertical, because GEOLib cannot write the 1D form.
+        D-Settlement takes the submerging of the fill from the verticals, so give a Model2D enough of them: at least at
+        the kinks. NotSupported if D-Settlement or GEOLib cannot express something, such as a lift with a duration.
+        """
+        from . import _export
+        return _export.create(self, end)
+
 
 class Model1D(_Model):
     """One soil profile under infinitely wide loads: no load spreading."""

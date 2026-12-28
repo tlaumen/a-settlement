@@ -7,7 +7,6 @@
     python publish.py               naar PyPI
 
 Het API-token komt uit UV_PUBLISH_TOKEN, ~/.pypirc of de sleutelbos; anders vraagt twine erom. Het wordt nooit getoond.
-Het alternatief is de workflow release.yml, die een tag vX.Y.Z publiceert. Gebruik per versie maar één van de twee.
 """
 import argparse
 import configparser

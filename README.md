@@ -8,7 +8,7 @@ error messages are in English, the rest of this page is in Dutch; the example be
 checked against analytical solutions and D-Settlement, not against field measurements. No warranty: check results yourself.
 
 Zettingsmodel in Zig met een Python-API: NEN-Bjerrum (isotachen), Darcy-consolidatie, Hansbo-drains,
-spanningsspreiding volgens Buisman en onderwaterzakken. Versie 0.2.0.
+spanningsspreiding volgens Buisman en onderwaterzakken. Versie 0.3.0.
 
     pip install a-settlement            # of: uv pip install a-settlement
 
@@ -180,7 +180,26 @@ opgebouwde modellen op twee GEOLib-standaarden:
 - `stress_distribution_loads` staat op SIMULATE en wordt geweigerd; zet hem op NONE.
 - `precon_pressure_within_layer` staat op constant en geeft een waarschuwing: bij ons loopt σp met de diepte mee.
 
-Controle: van de 209 sommen in de GEOLib-testset geven alle 11 ondersteunde (23 verticalen) via GEOLib dezelfde
+**Exporteren.** Andersom maakt `to_dsettlement` van een eigen model een `DSettlementModel`, en daarmee een `.sli`-bestand:
+
+```python
+dm = model.to_dsettlement(end=10950)   # Model1D of Model2D
+dm.serialize(Path("ophoging.sli"))
+```
+
+- **1D** wordt een zeer brede ophoging in 2D met één verticaal; de spreiding scheelt dan minder dan 0,001 %. De echte
+  1D-vorm van D-Settlement kan niet: die kent alleen druk, geen ophoging van grond, en GEOLib schrijft de 1D-laagopbouw niet weg.
+- **2D**: geef genoeg `verticals`, in elk geval op de knikken van de ophoging. D-Settlement haalt het onderwaterzakken daaruit
+  (zie punt 5 bij de benchmark); ons model heeft ze daar niet voor nodig.
+- **Druk in kPa** wordt een heel dunne, zware laag van 1000 kN/m³. Verwijderen gaat met een even grote negatieve druk.
+- **Niet mogelijk** en dus een `NotSupported`-fout: `duration`, delen van dagen, versmering of beperkte afvoer van drains,
+  een dichte bovenkant, verschillende `t0`, en ophogingen die niet op het maaiveld of de vorige slag liggen.
+- Niveaus en drainmaten gaan in hele millimeters; bij afronden volgt een waarschuwing.
+
+Getoetst door te exporteren en weer in te lezen: dat geeft dezelfde zetting op 0,1 mm. De bestanden zijn nog niet in
+D-Settlement zelf geopend.
+
+Controle van het inlezen: van de 209 sommen in de GEOLib-testset geven alle 11 ondersteunde (23 verticalen) via GEOLib dezelfde
 uitkomst als zonder, en worden de andere 198 om dezelfde reden geweigerd.
 
 ## Benchmark tegen D-Settlement
@@ -231,9 +250,8 @@ hoogte en geeft een negatieve korrelspanning en een terugspringende zetting.
 Getest met Zig 0.17.1. `ziglang` levert de compiler; een aparte installatie is niet nodig. Voor Windows, macOS en Linux
 (x86-64 en ARM) zijn er kant-en-klare wheels; op andere platformen compileert pip de kern zelf.
 
-Uitbrengen: verhoog `__version__` in `asettlement/__init__.py` en push een tag `v0.2.0`. GitHub Actions bouwt dan
-de wheels, test ze en publiceert ze op PyPI. Handmatig starten van de workflow publiceert op TestPyPI.
-Lokaal kan het met `python publish.py` (eerst `--dry-run` of `--test`); gebruik per versie maar één van de twee.
+Uitbrengen: verhoog `__version__` in `asettlement/__init__.py`, vul `CHANGELOG.md` aan, leg alles vast in git en
+draai `python publish.py` (eerst met `--dry-run`). Dat bouwt alle wheels, test die voor je eigen computer en publiceert op PyPI.
 
 | Bestand | Inhoud |
 |---|---|
@@ -243,10 +261,12 @@ Lokaal kan het met `python publish.py` (eerst `--dry-run` of `--test`); gebruik 
 | `asettlement/_submerging.py` | Gewichtsverlies van de ophoging ernaast (2D) |
 | `asettlement/_plots.py` | De twee standaardgrafieken |
 | `asettlement/_core.py` | Grid, beginspanningen en koppeling met Zig |
-| `asettlement/geolib_adapter.py`, `_sli.py` | GEOLib-adapter en vertaling van D-Settlement-invoer |
+| `asettlement/geolib_adapter.py`, `_sli.py`, `_export.py` | GEOLib-adapter: D-Settlement-invoer lezen en maken |
 | `examples/` | Voorbeelden in 1D en 2D, en een meting van de rekentijd |
 | `dsettlement.py` | Vergelijkt met de D-Settlement-resultaten uit de GEOLib-repository van Deltares |
 | `tests/` | Analytische oplossingen, Buisman, D-Settlement, GEOLib en de API |
+
+Wat er nog komt, en wat bewust niet, staat in de [roadmap](https://github.com/tlaumen/a-settlement/blob/main/ROADMAP.md).
 
 ## Auteurs
 - Claude Opus 5.6

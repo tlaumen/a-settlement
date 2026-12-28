@@ -2,6 +2,12 @@
 
 Versienummers volgen [Semantic Versioning](https://semver.org). Zolang de versie met 0 begint, kan de API nog veranderen.
 
+## 0.3.0
+
+- **Nieuw:** `to_dsettlement(end)` maakt van een `Model1D` of `Model2D` een `DSettlementModel` van GEOLib, en
+  daarmee een `.sli`-bestand voor D-Settlement.
+- De GEOLib-import leest dunne, zware trapeziumlasten met rechte randen nu als `StripLoad`, ook met onderwaterzakken.
+
 ## 0.2.0
 
 - **Gewijzigd:** `calculate(end=...)` vervangt `calculate(times)`. Alle uitkomsten, ook over de diepte, worden op automatisch

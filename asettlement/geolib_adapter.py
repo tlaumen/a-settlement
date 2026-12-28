@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Tom Laumen - ARI.engineer
-"""Runs a GEOLib DSettlementModel with our solver.
+"""Runs a GEOLib DSettlementModel with our solver. The other way is Model1D/Model2D.to_dsettlement(end).
 
     from geolib.models import DSettlementModel
     from asettlement.geolib_adapter import calculate_dsettlement

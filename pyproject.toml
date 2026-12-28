@@ -50,4 +50,4 @@ exclude = ["*.so", "*.dylib", "*.dll"]  # alleen de versgebouwde bibliotheek gaa
 path = "build.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["/asettlement/*.py", "/src", "/tests", "/build.py", "/dsettlement.py", "/examples", "/README.md", "/CHANGELOG.md", "/LICENSE"]
+include = ["/asettlement/*.py", "/src", "/tests", "/build.py", "/dsettlement.py", "/examples", "/README.md", "/CHANGELOG.md", "/ROADMAP.md", "/LICENSE"]

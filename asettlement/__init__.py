@@ -5,6 +5,6 @@ from ._models import Drains, FillPolygon, Lift, Model1D, Model2D, Settings, Stri
 from ._result import Result1D, Result2D
 from ._soil import Layer, Soil, SoilProfile
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = ["Drains", "FillPolygon", "Layer", "Lift", "Model1D", "Model2D", "Result1D", "Result2D", "Settings", "Soil",
            "SoilProfile", "StripLoad", "UniformLoad"]
