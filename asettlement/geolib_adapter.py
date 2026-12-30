@@ -39,7 +39,8 @@ def _read(model):
 
 
 def convert_dsettlement(model) -> dict[float, Model2D]:
-    """Translates a DSettlementModel to our own input: one Model2D per vertical, because its layers may slope."""
+    """Translates a DSettlementModel to our own input: one Model2D per vertical, because drains may be
+    present in a part of the cross-section only."""
     s, choices, options = _read(model)
     return {x: _sli.make_model(s, choices, options, x) for x in _sli.verticals(s)}
 

@@ -7,6 +7,8 @@ import math
 
 import numpy as np
 
+from ._soil import corners, level_at
+
 
 # ---------------------------------------------------------------- Spreading
 
@@ -17,14 +19,15 @@ def buisman(xa, xb, pa, pb, x, z):
     p = A + B·tan φ this integrates exactly.
     """
     slope = (pb - pa) / (xb - xa)
+    z = np.maximum(z, 1e-9)  # no stress above the load itself
     A, B = pa + slope * (x - xa), slope * z
     fa, fb = np.arctan2(xa - x, z), np.arctan2(xb - x, z)
     F = lambda f: 0.75 * A * (np.sin(f) - np.sin(f) ** 3 / 3) - 0.25 * B * np.cos(f) ** 3
     return F(fb) - F(fa)
 
 
-def segments(points, ground_level):
-    """Cuts a polygon vertically at its corners: [(xa, xb, thickness at xa, thickness at xb, height of the underside), ...]"""
+def pieces(points, ground_level=0.0):
+    """Cuts a polygon vertically at its corners: [(xa, xb, underside at xa, at xb, top at xa, at xb), ...]"""
     p = np.array(points, dtype=float) - [0, ground_level]
     edges = [(a, b) for a, b in zip(p, np.roll(p, -1, axis=0)) if a[0] != b[0]]
     out = []
@@ -41,7 +44,23 @@ def segments(points, ground_level):
         for (la, lb), (ua, ub) in zip(ys[::2], ys[1::2]):
             if ua < la - 1e-9 or ub < lb - 1e-9:
                 raise ValueError("the polygon intersects itself")
-            out.append((xa, xb, ua - la, ub - lb, (la + lb) / 2))
+            out.append((xa, xb, la, lb, ua, ub))
+    return out
+
+
+def segments(points, ground_level, x=None):
+    """The same as [(xa, xb, thickness at xa, thickness at xb, height of the underside), ...]. With x, a slanted underside
+    is cut into short pieces that become wider away from x, because every piece spreads from one height."""
+    out = []
+    for xa, xb, la, lb, ua, ub in pieces(points, ground_level):
+        cuts = np.array([xa, xb])
+        if x is not None and abs(lb - la) > 1e-9:
+            steps = 0.01 * 1.3 ** np.arange(math.ceil(math.log(max(abs(x - xa), abs(x - xb), 1) / 0.01) / math.log(1.3)))
+            cuts = np.unique(np.clip(np.r_[xa, xb, x, x - steps, x + steps], xa, xb))
+        f = (cuts - xa) / (xb - xa)
+        under, top = la + f * (lb - la), ua + f * (ub - ua)
+        d = top - under
+        out += zip(cuts[:-1], cuts[1:], d[:-1], d[1:], (under[:-1] + under[1:]) / 2)
     return out
 
 
@@ -62,24 +81,31 @@ def _share(load, t, after):
     return min(1.0, (t - load.start) / duration) if duration else 1.0
 
 
-def table(loads, z, x, ground_level, gamma_water, submerging):
+def table(loads, z, x, ground_level, gamma_water, surface=None):
     """Load per cell at every moment it changes, with two rows (before, after) per moment.
 
     Returns (times, thickness of each lift at x, weight loss of each lift [kN/m³], load per cell [kPa], share of the
     weight loss per cell). The lifts run from bottom to top, because the lowest one sinks into the water first. The
-    solver interpolates linearly between rows.
+    solver interpolates linearly between rows. `surface` is the ground surface as a Line, if it slopes.
     """
     fills, others = [], []  # (load, height of the underside, thickness, stress per cell) and (load, stress per cell)
     for load in loads:
         if load.type == "lift":
             fills.append((load, load.start, load.thickness, np.full_like(z, load.soil.gamma_nat * load.thickness)))
         elif load.type == "polygon":
-            segs = segments(load.points, ground_level)
+            segs = segments(load.points, ground_level, x)
             q = sum(load.soil.gamma_nat * buisman(xa, xb, da, db, x, z + under) for xa, xb, da, db, under in segs)
             here = [under for xa, xb, _, _, under in segs if xa <= x <= xb]
             fills.append((load, min(here, default=0.0), thickness_at(segs, x), q))
         elif load.type == "strip":
-            others.append((load, load.q * buisman(load.x1, load.x2, 1.0, 1.0, x, z)))
+            if surface is None:
+                q = buisman(load.x1, load.x2, 1.0, 1.0, x, z)
+            else:  # as a layer of 1 m on the sloping surface, that weighs 1 kN/m³
+                xs = [load.x1, *(c for c in corners(surface) if load.x1 < c < load.x2), load.x2]
+                ys = [float(level_at(surface, c)) for c in xs]
+                band = [*zip(xs, ys), *((c, y + 1) for c, y in zip(reversed(xs), reversed(ys)))]
+                q = sum(buisman(xa, xb, da, db, x, z + under) for xa, xb, da, db, under in segments(band, ground_level, x))
+            others.append((load, load.q * q))
         else:
             others.append((load, np.full_like(z, load.q)))
     fills.sort(key=lambda f: f[1])  # infinitely wide lifts are stacked in order of time

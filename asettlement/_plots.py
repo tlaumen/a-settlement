@@ -73,7 +73,10 @@ def _per_layer(result, values):
 
 
 def plot_depth(result, times):
-    ground, bottoms = result.levels[0] + result.cell_sizes[0] / 2, [layer.bottom for layer in result.layers]
+    ground = result.levels[0] + result.cell_sizes[0] / 2
+    last = np.r_[np.diff(result.cell_layers) > 0, True]  # lowest cell of every layer
+    bottoms = (result.levels - result.cell_sizes / 2)[last]
+    names = [result.layers[i].soil.name for i in np.array(result.cell_layers)[last]]
     fig, axes = plt.subplots(1, 3, sharey=True, figsize=(10, 6), layout="constrained")
     axes[1].plot(result.initial_stress, result.levels, color=_GREY, linewidth=1.5, linestyle="--", label="initial")
     colors = plt.get_cmap("Blues")(np.linspace(0.4, 1, len(times))) if len(times) > 1 else [_BLUE]  # later is darker
@@ -91,9 +94,9 @@ def plot_depth(result, times):
         _tidy(ax)
     axes[0].set_ylabel("Level [m]")
     axes[0].set_ylim(bottoms[-1], ground)
-    for top, layer in zip([ground, *bottoms], result.layers):
-        if top - layer.bottom > 0.03 * (ground - bottoms[-1]):  # no room for the name of a thin layer
-            axes[2].annotate(layer.soil.name, (1.02, (top + layer.bottom) / 2), xycoords=("axes fraction", "data"),
+    for top, bottom, name in zip([ground, *bottoms], bottoms, names):
+        if top - bottom > 0.03 * (ground - bottoms[-1]):  # no room for the name of a thin layer
+            axes[2].annotate(name, (1.02, (top + bottom) / 2), xycoords=("axes fraction", "data"),
                              va="center", color=_GREY)
     handles, labels = axes[1].get_legend_handles_labels()
     fig.legend(handles, labels, loc="outside upper center", ncols=min(6, len(labels)), frameon=False)

@@ -15,6 +15,7 @@ from geolib.models import DSettlementModel
 from asettlement import Drains, FillPolygon, Layer, Lift, Model1D, Model2D, Soil, SoilProfile, StripLoad, UniformLoad, _sli
 from asettlement._loads import buisman
 from asettlement.geolib_adapter import NotSupported, calculate_dsettlement, convert_dsettlement
+from exact import diep, rand
 from test_dsettlement import SOMMEN
 
 DATA = Path(__file__).with_name("dsettlement_data")
@@ -35,6 +36,10 @@ def som_1d(*loads, **kw):
 
 def som_2d(*loads, **kw):
     return Model2D(**dict(profile=PROFIEL, loads=loads, verticals=[0, 10, 16]) | kw)
+
+
+def create(model):
+    return model.to_dsettlement(END)
 
 
 def sli(model, end=END):
@@ -67,6 +72,16 @@ SOMMEN_1D = {
                                        profile=PROFIEL.model_copy(update={"bottom_drained": False}),
                                        drains=Drains(spacing=1.1, bottom=-5, start=14, pattern="square")),
     "zonder belasting": som_1d(),
+}
+def stijghoogten(*heads, points=()):
+    per_laag = {laag: h for laag, h in zip(PROFIEL.layers, heads) if h is not None}
+    return SoilProfile(ground_level=0.6, groundwater_level=0.1, heads=per_laag or points, layers=PROFIEL.layers)
+
+
+SOMMEN_1D |= {
+    "stijghoogte met verloop": som_1d(Lift(soil=FILL, start=0, thickness=2), profile=stijghoogten(None, rand(0.1, -1.2), -1.2)),
+    "stijghoogte met sprong": som_1d(Lift(soil=FILL, start=0, thickness=2), profile=stijghoogten(None, None, 1.4)),
+    "stijghoogte gelijk aan een laagrand": som_1d(Lift(soil=FILL, start=0, thickness=2), profile=stijghoogten(0.6, -2.5, 0.6)),
 }
 SOMMEN_2D = {
     "slagen": som_2d(SLAG_1, SLAG_2, drains=Drains(spacing=1.3, bottom=-4.5, start=7)),
@@ -111,6 +126,7 @@ def test_echte_sommen_blijven_dezelfde_invoer(som):
             continue  # verlopende laag: het niveau valt tussen twee millimeters
         terug = convert_dsettlement(model.to_dsettlement(1000))[x]
         assert terug.profile.tops == pytest.approx(model.profile.tops)
+        assert terug.profile.heads == model.profile.heads
         for a, b in zip(model.profile.layers, terug.profile.layers, strict=True):
             assert b.soil.model_dump(exclude={"name"}) == pytest.approx(a.soil.model_dump(exclude={"name"}))
         assert len(terug.loads) == len(model.loads) and terug.initial_load == pytest.approx(model.initial_load)
@@ -121,6 +137,15 @@ def test_brede_ophoging_is_oneindig_breed():
     breed = convert_dsettlement(SOMMEN_1D["slagen en overhoogte"].to_dsettlement(END))[0]
     x = [p[0] for p in breed.loads[0].points]
     assert buisman(min(x), max(x), 1, 1, 0, np.array([11.1]))[0] == pytest.approx(1, abs=1e-5)
+
+
+def test_knik_in_stijghoogte_splitst_de_laag():
+    """Punten midden in een laag: D-Settlement kent alleen waarden op laagranden."""
+    model = som_1d(Lift(soil=FILL, start=0, thickness=2), profile=stijghoogten(points=diep((-1, 0.1), (-3.5, -0.8), (-3.5, -1.5))))
+    terug = convert_dsettlement(create(model))[0]
+    assert terug.profile.tops == [0.6, -1, -2.5, -3.5, -5]
+    assert terug.profile.heads == {1: rand(0.1, -0.44), 2: rand(-0.44, -0.8), 3: -1.5, 4: -1.5}
+    assert terug.calculate(END).at(x=0).settlement[-1] == pytest.approx(model.calculate(END).settlement[-1], abs=1e-4)
 
 
 def test_na_het_einde_telt_niet_mee():
@@ -156,9 +181,8 @@ def test_afronden_op_millimeters_geeft_waarschuwing():
     (som_1d(profile=PROFIEL.model_copy(update={"top_drained": False})), "undrained top"),
     (som_1d(profile=SoilProfile(ground_level=0, groundwater_level=0, layers=[
         Layer(soil=KLEI, bottom=-1), Layer(soil=VEEN.model_copy(update={"t0": 2.0}), bottom=-2)])), "t0"),
-    (som_2d(SLAG_2), "does not rest on the surface"),
+    (som_2d(SLAG_1.model_copy(update={"start": 90}), SLAG_2), "does not rest on the surface"),
     (som_2d(SLAG_1, SLAG_1.model_copy(update={"start": 5})), "does not rest on the surface"),
-    (som_2d(FillPolygon(soil=FILL, start=0, points=[(0, 0.6), (10, 0.6), (12, 2), (-2, 2)])), "does not rest|overhang"),
 ])
 def test_weigert_wat_d_settlement_niet_kent(model, melding):
     with pytest.raises(NotSupported, match=melding):

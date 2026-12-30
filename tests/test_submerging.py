@@ -62,7 +62,7 @@ def test_gespreid_verlies_is_som_van_lijnlasten():
     fijn = np.linspace(-24, 24, 400_001)
     verlies = (18 - 20 + 9.81) * np.clip(PchipInterpolator(xs, diepte)(fijn), 0, np.interp(fijn, [-24, -12, 12, 24], [0, 4, 4, 0]))
     for x in (0, -10, -24, 30):
-        _, _, q, _ = sinking.apply(m, x, z, np.zeros(2), np.zeros((2, 1)), np.array([7.81]), nul, nul)
+        _, _, q, _ = sinking.apply(m, x, 0, z, np.zeros(2), np.zeros((2, 1)), np.array([7.81]), nul, nul)
         direct = [np.trapezoid(0.75 * verlies * d**4 / (d**2 + (fijn - x) ** 2) ** 2.5, fijn) for d in z]
         assert -q[-1] == pytest.approx(direct, abs=0.03)
 

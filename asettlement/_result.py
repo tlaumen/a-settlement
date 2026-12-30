@@ -68,6 +68,8 @@ class Result1D(BaseModel):
         if layer not in self.layers:
             raise ValueError("this layer is not in the calculated soil profile")
         cells = np.array(self.cell_layers) == self.layers.index(layer)
+        if not cells.any():
+            raise ValueError(f"layer {layer.soil.name!r} has no thickness at this vertical")
         u = self._at(self.excess_pressure, time)[cells]
         load = self._at(self.effective_stress, time)[cells] + u - self.initial_stress[cells]
         h = self.cell_sizes[cells]

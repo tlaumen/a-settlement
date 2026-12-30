@@ -9,12 +9,13 @@ from __future__ import annotations
 import math
 from typing import Annotated, Literal
 
+import numpy as np
 from pydantic import AfterValidator, Field, PlainSerializer, field_validator, model_validator
 
 from . import _core, _submerging
-from ._loads import segments
+from ._loads import pieces, segments
 from ._result import Result1D, Result2D
-from ._soil import Input, Number, NotNegative, Positive, Soil, SoilProfile
+from ._soil import Input, Number, NotNegative, Positive, Soil, SoilProfile, corners, level_at
 
 # Written as the string "Infinity", which Pydantic reads back; a plain float would become null in JSON
 Unlimited = Annotated[float, Field(gt=0), PlainSerializer(lambda v: "Infinity" if math.isinf(v) else v,
@@ -139,7 +140,8 @@ class _Model(Input):
 
     @model_validator(mode="after")
     def _check_model(self):
-        if self.drains and self.drains.bottom >= self.profile.ground_level:
+        ground = self.profile.ground_level
+        if self.drains and self.drains.bottom >= (min(y for _, y in ground) if isinstance(ground, tuple) else ground):
             raise ValueError("the drain tip must be below ground level")
         if self.submerging:
             for soil in {load.soil for load in self.loads if hasattr(load, "soil")}:
@@ -162,6 +164,12 @@ class Model1D(_Model):
     """One soil profile under infinitely wide loads: no load spreading."""
     loads: tuple[Annotated[Lift | UniformLoad, Field(discriminator="type")], ...] = ()
 
+    @model_validator(mode="after")
+    def _check(self):
+        if self.profile.corners:
+            raise ValueError("levels that vary with x need a Model2D")
+        return self
+
     def calculate(self, end) -> Result1D:
         """Calculates up to day `end`. Loads that start later do not count."""
         return _core.run(self, end)
@@ -170,7 +178,7 @@ class Model1D(_Model):
 class Model2D(_Model):
     """Cross-section: loads of finite width, spread through the soil according to Buisman.
 
-    Only the load is 2D: the layers are horizontal and water flows vertically. Fill that sinks below the groundwater
+    Every vertical has the soil below it, so the initial stress does not spread and water flows vertically. Fill that sinks below the groundwater
     also lightens the load beside it, such as at the toe of a slope.
     """
     loads: tuple[Annotated[FillPolygon | StripLoad | UniformLoad, Field(discriminator="type")], ...] = ()
@@ -178,9 +186,22 @@ class Model2D(_Model):
 
     @model_validator(mode="after")
     def _check(self):
-        for load in self.loads:
-            if isinstance(load, FillPolygon) and min(y for _, y in load.points) < self.profile.ground_level - 1e-9:
-                raise ValueError("a fill polygon must not go below ground level")
+        fills = [pieces(load.points) for load in self.loads if isinstance(load, FillPolygon)]
+        surface = self.profile.ground_level
+        xs = np.unique([*corners(surface), *(x for fill in fills for piece in fill for x in piece[:2])])
+        for i, fill in enumerate(fills):
+            for xa, xb, la, lb, *_ in fill:
+                x = np.array([xa, *(c for c in xs if xa < c < xb), xb])
+                x = np.concatenate([x[:-1] + f * np.diff(x) for f in (1e-6, 0.5, 1 - 1e-6)])
+                low, ground = la + (x - xa) / (xb - xa) * (lb - la), level_at(surface, x)
+                if (low < ground - 0.01).any():
+                    raise ValueError(f"a fill polygon must not go below ground level (x = {x[np.argmin(low - ground)]:.2f})")
+                rests = low <= ground + 0.01
+                for other in fills[:i] + fills[i + 1:]:
+                    for a, b, _, _, ua, ub in other:
+                        rests |= (a <= x) & (x <= b) & (abs(ua + (x - a) / (b - a) * (ub - ua) - low) < 0.01)
+                if not rests.all():
+                    raise ValueError(f"a fill polygon must rest on the ground or on another fill (x = {x[np.argmin(rests)]:.2f})")
         return self
 
     def calculate(self, end) -> Result2D:

@@ -20,25 +20,31 @@ import warnings
 import numpy as np
 
 from ._loads import buisman
+from ._soil import level_at
 
 
 class Sinking:
-    """How far the ground surface lies below the groundwater: depth [time, x], negative while it is still above."""
+    """How far the ground surface lies below the groundwater, negative while it is still above.
 
-    def __init__(self, x, times, depth):
+    From depth [time, x], or from the settlement [time, x] and the initial `height` above the groundwater as f(x).
+    """
+
+    def __init__(self, x, times, depth, height=None):
         self.x, self.times, self.depth = np.asarray(x), np.asarray(times), np.asarray(depth)
+        self.height = height or np.zeros_like
 
     def at(self, x, times):
-        """Depth at every x and time; smooth in x, linear in time and constant beyond the outer verticals."""
+        """Depth at every x and time; the settlement is smooth in x, linear in time and constant beyond the outer verticals."""
+        height = self.height(x)
         x = np.clip(x, self.x[0], self.x[-1])
         i = np.clip(np.searchsorted(self.times, times, side="right") - 1, 0, len(self.times) - 2)
         f = np.clip((times - self.times[i]) / (self.times[i + 1] - self.times[i]), 0, 1)[:, None]
-        return _monotone(self.x, (1 - f) * self.depth[i] + f * self.depth[i + 1], x)
+        return _monotone(self.x, (1 - f) * self.depth[i] + f * self.depth[i + 1], x) - height
 
-    def apply(self, model, x, z, b_t, b_thickness, lift_loss, b_q, b_share):
+    def apply(self, model, x, ground, z, b_t, b_thickness, lift_loss, b_q, b_share):
         """Adds the correction to the load table of the vertical at x, with extra rows because it changes gradually."""
         fills = _fills(model)
-        ground, gamma_w = model.profile.ground_level, model.gamma_water
+        gamma_w = model.gamma_water
         jumps = np.unique(b_t)
         smooth = np.setdiff1d(self.times, jumps)
         rows = np.r_[np.arange(len(b_t)), np.maximum(np.searchsorted(b_t, smooth, side="right") - 1, 0)]
@@ -102,25 +108,29 @@ def calculate(model, end, model_at=None, points=None, settings=None, previous=No
             warnings.warn(f"the submerging of the fill is estimated without x = {x:g}: {e}", stacklevel=3)
             continue
         x_ok.append(x)
-        results.append((result, m.profile.ground_level - m.profile.groundwater_level))
+        results.append(result)
     if len(x_ok) < 2:
         raise RuntimeError("the settlement along the fill cannot be calculated, because the ground heaves nearly everywhere")
-    t = np.unique(np.concatenate([r.times for r, _ in results]))  # these differ if only some verticals have drains
-    return Sinking(x_ok, t, np.array([np.interp(t, r.times, r.settlement) - water for r, water in results]).T)
+    t = np.unique(np.concatenate([r.times for r in results]))  # these differ if only some verticals have drains
+    height = lambda x: level_at(model.profile.ground_level, x) - level_at(model.profile.groundwater_level, x)
+    return Sinking(x_ok, t, np.array([np.interp(t, r.times, r.settlement) for r in results]).T, height)
 
 
 def auxiliary_verticals(model):
-    """The kinks in the outline of the fill, and the middle of every part in between. Parts that are wide compared
-    with the depth of the soil get a point near both ends instead, because the middle no longer feels the ends."""
+    """The kinks in the outline of the fill and in the soil below it, and the middle of every part in between. Parts that
+    are wide compared with the depth of the soil get a point near both ends instead, because the middle no longer feels
+    the ends."""
     e = 1e-3
     corners = np.unique([p[0] for f in _fills(model) for p in f.points])
     corners = corners[np.r_[True, np.diff(corners) > 4 * e]]
-    total = lambda x: sum(_shape(f.points, model.profile.ground_level, x)[0] for f in _fills(model))
+    total = lambda x: sum(_shape(f.points, 0.0, x)[0] for f in _fills(model))
     left2, left, right, right2 = (total(corners + k * e) for k in (-2, -1, 1, 2))
     kink = (abs(right - left) > 0.02) | (abs((right2 - right) - (left - left2)) > 1e-3 * e)
     kink[[0, -1]] = True
     kinks = corners[kink]
-    reach = 0.75 * (model.profile.ground_level - model.profile.layers[-1].bottom)
+    soil = [x for x in model.profile.corners if kinks[0] < x < kinks[-1] and abs(kinks - x).min() > 0.1]
+    kinks = np.unique(np.r_[kinks, soil])
+    reach = 0.75 * np.max(level_at(model.profile.ground_level, kinks) - level_at(model.profile.layers[-1].bottom, kinks))
     points = set(kinks.tolist())
     for a, b in zip(kinks[:-1], kinks[1:]):
         points |= {(a + b) / 2} if b - a <= 2 * reach else {a + reach, b - reach}

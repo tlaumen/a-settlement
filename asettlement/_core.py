@@ -84,12 +84,15 @@ def run(model, end, x=0.0, sinking=None, times=()) -> Result1D:
     if not math.isfinite(end) or end <= 0:
         raise ValueError("end must be a positive number of days")
     t = np.unique(np.r_[stored_times(model, end), times])
-    profile, drains, settings, gamma_w = model.profile, model.drains, model.settings, model.gamma_water
+    drains, settings, gamma_w = model.drains, model.settings, model.gamma_water
+    profile, positions = model.profile._at(x)
     layers, ground = profile.layers, profile.ground_level
     water = ground - profile.groundwater_level  # depth
 
-    # Grid; z is the depth below ground level
-    cells = [_cells(top - l.bottom, l.cell_size or settings.cell_size, settings.max_cell_size, settings.cell_growth)
+    # Grid, fine at the edges of the layers and at kinks in the head; z is the depth below ground level
+    parts = profile._head_parts()
+    cells = [np.concatenate([_cells(a - b, l.cell_size or settings.cell_size, settings.max_cell_size, settings.cell_growth)
+                             for _, a, b, *_ in parts if b >= l.bottom and a <= top])
              for top, l in zip(profile.tops, layers)]
     counts = [len(c) for c in cells]
     per_cell = lambda f: np.repeat([float(f(l.soil)) for l in layers], counts)
@@ -105,8 +108,18 @@ def run(model, end, x=0.0, sinking=None, times=()) -> Result1D:
                            + (g_sat - gamma_w) * np.clip(b - np.maximum(a, water), 0, None))
     own = weight(top, bottom)
     sigma0 = model.initial_load + np.cumsum(own) - own + weight(top, z)
+    # Another head than the groundwater level changes the pore pressure below it, but never to a negative value
+    level = ground - z
+    part = np.minimum(np.searchsorted([-b for _, _, b, *_ in parts], z - ground), len(parts) - 1)
+    above, below, head_above, head_below = np.array([p[1:] for p in parts]).T[:, part]
+    above = np.where(below < profile.groundwater_level, np.minimum(above, profile.groundwater_level), above)
+    head = head_above + (above - level) / (above - below) * (head_below - head_above)
+    hydrostatic = gamma_w * (profile.groundwater_level - level)
+    sigma0 += np.where((hydrostatic > 0) & (head != profile.groundwater_level),
+                       hydrostatic - np.maximum(0, gamma_w * (head - level)), 0)
     if (sigma0 <= 0).any():
-        raise ValueError("the initial effective stress is not positive everywhere; check the unit weights")
+        raise ValueError(f"the initial effective stress is not positive at level {level[np.argmax(sigma0 <= 0)]:.2f} m; "
+                         "check the unit weights and the hydraulic heads")
     sigma_p = np.where(per_cell(lambda l: l.OCR is not None),
                        sigma0 * per_cell(lambda l: l.OCR or 1), sigma0 + per_cell(lambda l: l.POP or 0))
 
@@ -133,9 +146,10 @@ def run(model, end, x=0.0, sinking=None, times=()) -> Result1D:
 
     # The first column is the ground surface; the solver only gets the cells
     z0 = np.r_[1e-6, z]
-    b_t, b_thickness, lift_loss, b_q, b_share = table(model.loads, z0, x, ground, gamma_w, model.submerging)
+    b_t, b_thickness, lift_loss, b_q, b_share = table(model.loads, z0, x, ground, gamma_w,
+                                                       model.profile.ground_level if model.profile.corners else None)
     if sinking is not None:
-        b_t, b_thickness, b_q, b_share = sinking.apply(model, x, z0, b_t, b_thickness, lift_loss, b_q, b_share)
+        b_t, b_thickness, b_q, b_share = sinking.apply(model, x, ground, z0, b_t, b_thickness, lift_loss, b_q, b_share)
     q_surface, share_surface = b_q[:, 0], b_share[:, 0]
     b_q, b_share = b_q[:, 1:].copy(), b_share[:, 1:].copy()
 
@@ -174,6 +188,6 @@ def run(model, end, x=0.0, sinking=None, times=()) -> Result1D:
 
     return Result1D(times=t, settlement=settlement, fill_height=thickness.sum(axis=1),
                   surface_load=at(q_surface) - at(share_surface) * sunk, bottom_load=load, levels=ground - z, cell_sizes=h,
-                  layers=layers, cell_layers=tuple(np.repeat(np.arange(len(layers)), counts).tolist()), initial_stress=sigma0,
+                  layers=model.profile.layers, cell_layers=tuple(np.repeat(positions, counts).tolist()), initial_stress=sigma0,
                   effective_stress=sigma, excess_pressure=u, strain=strain,
                   steps=out.steps, iterations=out.iterations, rejected_steps=out.rejected)

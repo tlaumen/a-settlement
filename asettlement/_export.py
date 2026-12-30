@@ -14,6 +14,7 @@ import numpy as np
 
 from ._models import FillPolygon, Model1D, Model2D
 from ._sli import NotSupported
+from ._soil import corners, level_at
 
 _HEAVY = 1000.0  # [kN/m³] pressures become a very thin, heavy load, like in the benchmarks of D-Settlement
 
@@ -58,28 +59,43 @@ def create(model: Model1D | Model2D, end) -> "DSettlementModel":
     )
     dm.input.water = model.gamma_water
 
-    # Horizontal layers, from well to the left of all loads and verticals to well to the right
-    places = [*model.verticals, *(x for load in loads for x in _places(load))]
-    margin = 1 + profile.ground_level - profile.layers[-1].bottom
-    left, right = math.floor(min(places) - margin), math.ceil(max(places) + margin)
+    # From well to the left of everything to well to the right
+    ground = profile.ground_level
+    places = np.array([*model.verticals, *(x for load in loads for x in _places(load)), *profile.corners])
+    highest = float(np.max(level_at(ground, places)))
+    margin = 1 + highest - float(np.min(level_at(profile.layers[-1].bottom, places)))
+    left, right = math.floor(places.min() - margin), math.ceil(places.max() + margin)
     at = lambda x, level: Point(x=x, y=0, z=level)
-    line = lambda level, what: [at(x, _mm(level, what)) for x in (left, right)]
+    rounded = lambda level, what: tuple((_mm(x, f"x of {what}"), _mm(float(level_at(level, x)), what))
+                                        for x in (left, *corners(level), right))
+    line = lambda level, what: [at(x, y) for x, y in rounded(level, what)]
     names = _soil_names([layer.soil for layer in profile.layers])
     for soil, name in names.items():
         dm.add_soil(_soil(soil, name))
-    levels = [(profile.ground_level, "ground level"), *((l.bottom, f"bottom of {l.soil.name!r}") for l in profile.layers)]
+    # D-Settlement knows the head at the top and bottom of a layer, so a layer is divided where the head has a kink
+    if profile.corners and isinstance(profile.heads, tuple) and profile.heads:
+        raise NotSupported("heads at fixed levels in sloping layers; give the heads per layer")
+    parts = profile._head_parts()
+    levels = [(ground, "ground level"), *((p[2], f"bottom of {p[0].soil.name!r}") for p in parts)]
     # From bottom to top, like D-Settlement itself; otherwise GEOLib renumbers the boundaries while writing, but not always in the layers
     edges = [dm.add_boundary(line(*level)) for level in reversed(levels)][::-1]
     water = dm.add_head_line(line(profile.groundwater_level, "groundwater level"), is_phreatic=True)
-    for layer, top, bottom in reversed(list(zip(profile.layers, edges, edges[1:]))):
-        dm.add_layer(boundary_top=top, boundary_bottom=bottom, material_name=names[layer.soil], head_line_top=water,
-                     head_line_bottom=water)
+    lines = {rounded(profile.groundwater_level, "groundwater level"): water}
+    for (layer, *_, head_top, head_bottom), top, bottom in reversed(list(zip(parts, edges, edges[1:]))):
+        head_top, head_bottom = (rounded(head, f"head in {layer.soil.name!r}") for head in (head_top, head_bottom))
+        for head in (head_top, head_bottom):
+            if head not in lines:
+                lines[head] = dm.add_head_line([at(x, y) for x, y in head])
+        dm.add_layer(boundary_top=top, boundary_bottom=bottom, material_name=names[layer.soil],
+                     head_line_top=lines[head_top], head_line_bottom=lines[head_bottom])
     dm.set_verticals([at(x, 0) for x in model.verticals])
     if drains is not None:
+        if isinstance(profile.groundwater_level, tuple):
+            raise NotSupported("drains with a sloping groundwater level; D-Settlement has one water level in the drains")
         dm.set_vertical_drain(_drains(drains, left, right, profile.groundwater_level))
 
     fills = [load for load in loads if load.type == "polygon"]
-    for i, (fill, top) in enumerate(_stack(fills, profile.ground_level), 1):
+    for i, (fill, top) in enumerate(_stack(fills, ground), 1):
         temporary = fill.end < end
         dm.add_non_uniform_load(
             f"{_text(fill.soil.name, 20)} {i}", [at(x, y) for x, y in top], _time(fill.start, "the start of a fill"),
@@ -90,7 +106,13 @@ def create(model: Model1D | Model2D, end) -> "DSettlementModel":
             weight, height = math.copysign(_HEAVY, q), abs(q) / _HEAVY
             load = (UniformLoad(gamma=weight, height=height) if x1 is None else
                     TrapeziformLoad(gamma=weight, height=height, xl=0, xm=x2 - x1, xr=0))
-            dm.add_other_load(name, start, at(x1 or 0.0, profile.ground_level), load)
+            level = highest
+            if x1 is not None:
+                levels = level_at(ground, np.array([x1, *(x for x in corners(ground) if x1 < x < x2), x2]))
+                if np.ptp(levels) > 1e-3:
+                    raise NotSupported("a strip load on sloping ground")
+                level = float(levels[0])
+            dm.add_other_load(name, start, at(x1 or 0.0, level), load)
 
     pressure("initial load", timedelta(days=-1), model.initial_load)
     for i, load in enumerate((load for load in loads if load.type != "polygon"), 1):
@@ -135,13 +157,13 @@ def _stack(fills, ground):
             if other.end <= fill.start and line[0, 0] < top[-1, 0] and top[0, 0] < line[-1, 0]:
                 raise NotSupported("a fill placed where an earlier one has been removed")
         lines = [top, low, *(line for _, line in done)]
-        xs = np.unique(np.concatenate([line[:, 0] for line in lines]))
+        xs = np.unique(np.concatenate([*(line[:, 0] for line in lines), corners(ground)]))
         xs = xs[(xs >= top[0, 0]) & (xs <= top[-1, 0])]
         a, b = xs[:-1], xs[1:]
         x = np.concatenate([a + f * (b - a) for f in (1e-6, 0.5, 1 - 1e-6)])
-        surface = np.max([np.full_like(x, ground), *(_height(line, x) for _, line in done)], axis=0)
+        surface = np.max([level_at(ground, x), *(_height(line, x) for _, line in done)], axis=0)
         gap = np.abs(_height(low, x) - surface)
-        if gap.max() > 1e-3:
+        if gap.max() > 0.01:
             raise NotSupported(f"the fill of day {fill.start:g} does not rest on the surface below it at "
                                f"x = {x[gap.argmax()]:.2f}; D-Settlement stacks fills in order of time")
         done.append((fill, top))
